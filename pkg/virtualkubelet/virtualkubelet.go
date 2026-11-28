@@ -2186,6 +2186,18 @@ func (p *Provider) setupVPNPodIP(ctx context.Context, pod *v1.Pod) (ip string, e
 
 	p.podIPs.refresh(ipSnapshot, podIPsInUse(podsVPN.Items))
 
+	// The address given to a VPN pod is only kept in the annotation of the pod this
+	// node tracks, it isn't written back to the API server, so the pods of this node
+	// are checked too or a later pod could get an address that's already in use.
+	var trackedIPs []string
+	p.podsMu.RLock()
+	for _, tracked := range p.pods {
+		if vpnIP, ok := tracked.Annotations["interlink.eu/pod-ip"]; ok {
+			trackedIPs = append(trackedIPs, vpnIP)
+		}
+	}
+	p.podsMu.RUnlock()
+
 	podCIDR := p.node.Spec.PodCIDR
 	if podCIDR == "" {
 		return "", false, fmt.Errorf("node podCIDR not found")
@@ -2216,7 +2228,7 @@ func (p *Provider) setupVPNPodIP(ctx context.Context, pod *v1.Pod) (ip string, e
 	}
 
 	freeIP := p.podIPs.allocate(string(pod.UID), func(used []string) string {
-		return findFirstFreeIP(ipList, used, minIP, maxIP)
+		return findFirstFreeIP(ipList, append(used, trackedIPs...), minIP, maxIP)
 	})
 	if freeIP == "" {
 		return "", false, fmt.Errorf("no free IP found")
