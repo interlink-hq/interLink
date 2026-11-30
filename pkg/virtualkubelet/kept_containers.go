@@ -13,6 +13,7 @@ import (
 	"github.com/virtual-kubelet/virtual-kubelet/node/api"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 )
 
 // defaultShadowPauseImage keeps a shadow alive when the pod keeps only init
@@ -32,6 +33,23 @@ var keptInitPollInterval = 2 * time.Second
 // keptLogLines bounds what is kept of the log of each container the pod keeps on the
 // cluster once its shadow is gone.
 const keptLogLines = 2000
+
+// keptLogSaveTimeout bounds one save of a pod's kept logs, all its reads together (a
+// chosen bound, not a measured one). The saves run before the pod is submitted and in
+// the serial status loop, so log requests the kubelet does not answer must not hold
+// either up; a read cut short keeps what was saved before.
+var keptLogSaveTimeout = 10 * time.Second
+
+// keptLogRetryWindow is how long after the first failed save the status loop keeps
+// trying to save an ended pod's kept logs before its shadow goes without them (a
+// chosen bound). A save that ran into keptLogSaveTimeout is not retried, so that a
+// hung kubelet costs the status loop one timeout per pod, not one per pass.
+var keptLogRetryWindow = 2 * time.Minute
+
+// readShadowLog reads a container's log from the shadow pod name in namespace.
+var readShadowLog = func(ctx context.Context, client kubernetes.Interface, namespace, name string, opts *v1.PodLogOptions) ([]byte, error) {
+	return client.CoreV1().Pods(namespace).GetLogs(name, opts).DoRaw(ctx)
+}
 
 // errPodGoneWhileInitializing tells the caller the pod was deleted before its
 // cluster-side init containers finished, so there is nothing left to submit.
@@ -339,8 +357,12 @@ func (p *Provider) waitForKeptInitContainers(ctx context.Context, pod *v1.Pod) e
 
 // saveKeptLogs keeps the end of the log of each container the pod keeps on the
 // cluster, read from the shadow: the shadow is removed when the pod ends, and with it
-// the logs. A container whose log cannot be read keeps what was saved before.
-func (p *Provider) saveKeptLogs(ctx context.Context, uid string, shadow *v1.Pod, kept []v1.Container) {
+// the logs. A container whose log cannot be read keeps what was saved before; one
+// that never started has no log and is skipped. It returns how many logs could not
+// be read, and whether it ran into keptLogSaveTimeout.
+func (p *Provider) saveKeptLogs(ctx context.Context, uid string, shadow *v1.Pod, kept []v1.Container) (int, bool) {
+	readCtx, cancel := context.WithTimeout(ctx, keptLogSaveTimeout)
+	defer cancel()
 	tail := int64(keptLogLines)
 	saved := make(map[string][]byte, len(kept))
 	if previous, ok := p.keptLogs.Load(uid); ok {
@@ -348,12 +370,17 @@ func (p *Provider) saveKeptLogs(ctx context.Context, uid string, shadow *v1.Pod,
 			saved[name] = raw
 		}
 	}
+	failed := 0
 	for _, c := range kept {
-		raw, err := p.clientSet.CoreV1().Pods(shadow.Namespace).GetLogs(shadow.Name, &v1.PodLogOptions{
+		if neverStarted(shadow, c.Name) {
+			continue
+		}
+		raw, err := readShadowLog(readCtx, p.clientSet, shadow.Namespace, shadow.Name, &v1.PodLogOptions{
 			Container: c.Name, TailLines: &tail,
-		}).DoRaw(ctx)
+		})
 		if err != nil {
 			log.G(ctx).Warningf("Failed to read the log of container %s in %s/%s: %v", c.Name, shadow.Namespace, shadow.Name, err)
+			failed++
 			continue
 		}
 		saved[c.Name] = raw
@@ -363,6 +390,28 @@ func (p *Provider) saveKeptLogs(ctx context.Context, uid string, shadow *v1.Pod,
 		p.keptLogs.Store(uid, saved)
 	}
 	p.podsMu.RUnlock()
+	return failed, errors.Is(readCtx.Err(), context.DeadlineExceeded)
+}
+
+// neverStarted reports whether the shadow's status says its container name has not run
+// yet: waiting, with no earlier run. Without a status the container is read anyway.
+func neverStarted(shadow *v1.Pod, name string) bool {
+	for _, statuses := range [][]v1.ContainerStatus{shadow.Status.InitContainerStatuses, shadow.Status.ContainerStatuses} {
+		for _, st := range statuses {
+			if st.Name == name {
+				return st.State.Running == nil && st.State.Terminated == nil && st.LastTerminationState.Terminated == nil
+			}
+		}
+	}
+	return false
+}
+
+// retryKeptLogCapture records a failed save of an ended pod's kept logs and reports
+// whether the status loop may try again: within keptLogRetryWindow of the first
+// failure.
+func (p *Provider) retryKeptLogCapture(uid string) bool {
+	first, loaded := p.keptLogRetrySince.LoadOrStore(uid, time.Now())
+	return !loaded || time.Since(first.(time.Time)) < keptLogRetryWindow
 }
 
 // isKeptContainer reports whether the named container of the pod runs on the cluster.

@@ -447,14 +447,29 @@ func (p *Provider) releaseShadowOfEndedPod(ctx context.Context, pod *v1.Pod) {
 		log.G(ctx).Warningf("Failed to compute shadow resource identity for %s/%s: %v", pod.Namespace, pod.Name, err)
 		return
 	}
-	log.G(ctx).Infof("Pod %s/%s is %s: removing its shadow", pod.Namespace, pod.Name, pod.Status.Phase)
 	// Their logs go with the shadow: keep the last ones, sidecars and kept containers
-	// included, which were still running when the init containers' logs were saved.
+	// included, which were still running when the init containers' logs were saved. When
+	// reading the shadow or a log fails before keptLogSaveTimeout, the shadow stays for
+	// the next status passes, within keptLogRetryWindow; after a timeout it goes at once.
 	if kept := append(getLocalInitContainers(pod), getLocalContainers(pod)...); len(kept) > 0 {
-		if shadow, err := p.currentShadowPod(ctx, identity); err == nil && shadow != nil {
-			p.saveKeptLogs(ctx, string(pod.UID), shadow, kept)
+		failed, stalled := 0, false
+		shadow, err := p.currentShadowPod(ctx, identity)
+		switch {
+		case err != nil:
+			log.G(ctx).Warningf("Failed to read the shadow of %s/%s: %v", pod.Namespace, pod.Name, err)
+			failed = 1
+		case shadow != nil:
+			failed, stalled = p.saveKeptLogs(ctx, string(pod.UID), shadow, kept)
 		}
+		// The claim goes back for the next pass. DeletePod skips the cleanup while the
+		// claim is held and takes it: if it did meanwhile, the cleanup is left to here.
+		if failed > 0 && !stalled && p.retryKeptLogCapture(string(pod.UID)) && p.shadowsReleased.CompareAndDelete(string(pod.UID), true) {
+			log.G(ctx).Warningf("Pod %s/%s is %s: the logs of its kept containers were not all saved; its shadow stays for another attempt", pod.Namespace, pod.Name, pod.Status.Phase)
+			return
+		}
+		p.keptLogRetrySince.Delete(string(pod.UID))
 	}
+	log.G(ctx).Infof("Pod %s/%s is %s: removing its shadow", pod.Namespace, pod.Name, pod.Status.Phase)
 	p.cleanupShadowResources(ctx, identity)
 	p.forgetShadowNodeName(pod)
 }

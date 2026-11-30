@@ -221,6 +221,9 @@ type Provider struct {
 	// on the cluster (map[string][]byte by container name), saved when its kept init
 	// containers ended and again before its shadow is removed.
 	keptLogs sync.Map
+	// keptLogRetrySince holds, per pod UID, when saving an ended pod's kept logs first
+	// failed (see retryKeptLogCapture).
+	keptLogRetrySince sync.Map
 	// shadowLocks serialise applying a shadow's manifests and cleaning them up, per
 	// shadow name (see lockShadow).
 	shadowLocks      [64]sync.Mutex
@@ -2379,6 +2382,7 @@ func (p *Provider) deletePodRemote(ctx context.Context, pod *v1.Pod) error {
 	delete(p.pods, key)
 	p.podsMu.Unlock()
 	p.keptLogs.Delete(key)
+	p.keptLogRetrySince.Delete(key)
 
 	now := metav1.Now()
 	pod.Status.Reason = "VKProviderPodDeleted"
