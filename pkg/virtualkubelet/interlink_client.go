@@ -170,7 +170,8 @@ func (c *InterlinkClient) roundTrip(ctx context.Context, call interlinkCall) (*h
 	attrs := make([]attribute.KeyValue, 0, len(call.attrs)+1)
 	attrs = append(attrs, call.attrs...)
 	attrs = append(attrs, attribute.Int64("start.timestamp", startHTTPCall))
-	_, span := otel.Tracer("interlink-service").Start(ctx, call.spanName, trace.WithAttributes(attrs...))
+	spanCtx, span := otel.Tracer("interlink-service").Start(ctx, call.spanName, trace.WithAttributes(attrs...), trace.WithSpanKind(trace.SpanKindClient))
+	req = injectTraceContext(spanCtx, req)
 	defer span.End()
 
 	resp, err := call.httpClient.Do(req) // #nosec G704 -- the endpoint comes from the operator configuration and is validated in NewInterlinkClient
