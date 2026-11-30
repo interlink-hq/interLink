@@ -37,6 +37,9 @@ func NewInterlinkClient(ctx context.Context, config Config, logTransport *http.T
 	logHTTPClient := httpClient
 	if logTransport != nil {
 		transport := logTransport.Clone()
+		if config.TLS.Enabled {
+			transport.TLSClientConfig = httpClient.Transport.(*http.Transport).TLSClientConfig.Clone()
+		}
 		transport.DisableKeepAlives = true
 		transport.MaxIdleConnsPerHost = -1
 		logHTTPClient = &http.Client{Transport: transport}
