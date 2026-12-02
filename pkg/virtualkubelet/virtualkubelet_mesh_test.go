@@ -1,10 +1,14 @@
 package virtualkubelet
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -204,6 +208,48 @@ func TestGenerateFullMeshScriptIncludesRetryAndReadinessLogic(t *testing.T) {
 	assert.Contains(t, script, `readiness_protocol="https"`)
 	assert.Contains(t, script, "$readiness_protocol://pod-default-default-shadow.tunnel.example.com:443/path-prefix")
 	assert.Contains(t, script, "wss://pod-default-default-shadow.tunnel.example.com:443")
+}
+
+// TestWaitForWstunnelServerTreatsFailedProbesAsFailures runs the rendered readiness gate against a
+// curl that can't connect and checks that the gate doesn't pass.
+func TestWaitForWstunnelServerTreatsFailedProbesAsFailures(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not available")
+	}
+
+	serverPriv, _, err := generateWGKeypair()
+	require.NoError(t, err)
+
+	p := &Provider{}
+
+	script, err := p.generateFullMeshScript(t.Context(), &ShadowTemplateData{
+		RandomPassword:   testPathPrefix,
+		WGPrivateKey:     serverPriv,
+		ClientPrivateKey: "client-private-key",
+		WGMTU:            1280,
+		KeepaliveSecs:    25,
+	}, "pod-default-default-shadow.tunnel.example.com", "1234567890abcdef")
+	require.NoError(t, err)
+
+	start := strings.Index(script, "wait_for_wstunnel_server() {")
+	require.NotEqual(t, -1, start)
+	end := strings.Index(script[start:], "\n}\n")
+	require.NotEqual(t, -1, end)
+	function := script[start : start+end+3]
+
+	// curl prints 000 and exits non-zero when it can't connect; sleep is stubbed so the test is fast.
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "curl"), []byte("#!/bin/sh\nprintf 000\nexit 7\n"), 0o755)) //nolint:gosec // the stubs have to be executable
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755))            //nolint:gosec // the stubs have to be executable
+
+	cmd := exec.CommandContext(t.Context(), bash, "-c", function+"\nset -euo pipefail\nwait_for_wstunnel_server")
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TMPDIR="+dir)
+	out, err := cmd.CombinedOutput()
+
+	require.Error(t, err, "the readiness gate passed without a reachable server:\n%s", out)
+	assert.Contains(t, string(out), "did not become stable")
+	assert.NotContains(t, string(out), "stable 1/3")
 }
 
 func TestShouldCreateShadow(t *testing.T) {

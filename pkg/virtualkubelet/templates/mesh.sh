@@ -78,6 +78,10 @@ export PATH=$TMPDIR:$PATH:/usr/sbin:/sbin
 WG_IFACE="{{.WGInterfaceName}}"
 
 echo "=== Inside network namespace ==="
+
+# A new network namespace starts with lo down, so 127.0.0.1 isn't bindable until
+# it's brought up. wstunnel binds its local listener there.
+ip link set lo up 2>/dev/null || true
 echo "Using WireGuard interface: $WG_IFACE"
 
 echo $$ > "$TMPDIR/netns.pid"
@@ -144,7 +148,14 @@ wait_for_wstunnel_server() {
             -H "Sec-WebSocket-Version: 13" \
             --connect-timeout 2 \
             --max-time 3 \
-            "$readiness_protocol://{{.IngressEndpoint}}:{{.IngressPort}}/{{.RandomPassword}}" 2>> "$READINESS_LOG" || echo "000")
+            "$readiness_protocol://{{.IngressEndpoint}}:{{.IngressPort}}/{{.RandomPassword}}" 2>> "$READINESS_LOG" || true)
+
+        # curl already prints 000 when it can't connect, so anything that isn't a single
+        # three-digit status is a failed probe.
+        case "$http_code" in
+            [0-9][0-9][0-9]) ;;
+            *) http_code="000" ;;
+        esac
 
         echo "wstunnel readiness attempt $attempt/$max_attempts: HTTP status=$http_code (stable $consecutive/3)"
         if [ "$http_code" != "000" ] && [ "$http_code" != "503" ]; then
