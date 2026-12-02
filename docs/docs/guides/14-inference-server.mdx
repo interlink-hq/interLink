@@ -21,7 +21,7 @@ Tested with interLink `0.6.3-pre1`, RKE2 1.36, vLLM 0.29.0, one NVIDIA H100 80GB
 - Apptainer on the compute nodes, and a vLLM `.sif` image on a shared
   filesystem.
 - Permission to hold a GPU for the whole walltime.
-- A privileged `<namespace>-wstunnel` namespace, if the cluster sets a
+- A privileged `<namespace>-shadow` namespace, if the cluster sets a
   `baseline` or `restricted` Pod Security default. The mesh pods are
   privileged and are rejected otherwise, which leaves the Pod `Pending` with no
   clear error. interLink creates the namespace itself, but unlabelled, so
@@ -31,7 +31,7 @@ Tested with interLink `0.6.3-pre1`, RKE2 1.36, vLLM 0.29.0, one NVIDIA H100 80GB
   apiVersion: v1
   kind: Namespace
   metadata:
-    name: default-wstunnel
+    name: default-shadow
     labels:
       pod-security.kubernetes.io/enforce: privileged
       pod-security.kubernetes.io/audit: privileged

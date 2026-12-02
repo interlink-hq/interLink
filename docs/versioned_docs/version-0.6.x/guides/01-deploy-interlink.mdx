@@ -34,6 +34,21 @@ SLURM plugin of course.
 Please refer to either the plugin repository or the
 [cookbook](../cookbook/1-edge.mdx) for more information.
 
+### SLURM clusters reachable only through FirecREST
+
+Some HPC centers expose SLURM only through the
+[FirecREST v2](https://eth-cscs.github.io/firecrest-v2/) REST API: no SSH for
+automated access and no filesystem shared with the cluster. There, the SLURM
+plugin runs unchanged next to a FirecREST bridge, which answers the plugin's
+`sbatch`, `squeue`, `scancel` and `sinfo` calls through FirecREST and copies the
+job directory to the cluster.
+
+- [FirecREST plugin repository](https://github.com/interlink-hq/interlink-firecrest-plugin)
+
+#### Configuration
+
+Please refer to the plugin repository for more information.
+
 ### Create UNICORE jobs to run on HPC centers
 
 [UNICORE](https://www.unicore.eu/) (Uniform Interface to Computing Resources)

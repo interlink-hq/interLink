@@ -98,10 +98,20 @@ types:
     "UID": "pod-uid",
     "namespace": "default",
     "JID": "remote-job-id",
+    "nodeName": "node07.hpc.example.org",   // Optional: compute node, once running
+    "socketDir": "/scratch/il/1b2c3d4e5f60", // Optional: per-pod socket directory
     "containers": [...],     // Container status array
     "initContainers": [...]  // Init container status array
 }
 ```
+
+`nodeName` and `socketDir` are optional and only used by the
+[SSH shadow](./14-ssh-tunnel-configuration.mdx#how-the-compute-node-is-discovered).
+Report `nodeName` once the workload runs, as the name the login node resolves
+(`hostname -f` on the node), and leave it empty while the job is queued. Report
+`socketDir` only together with `nodeName`, and only once the job has created it: an
+absolute path of at most 92 bytes to a directory private to the pod's job (mode
+0700), which the containers also get as `INTERLINK_SOCKET_DIR`.
 
 #### CreateStruct
 
@@ -140,6 +150,26 @@ Retrieves logs from a specific container.
 
 **Query Parameters**: Pod UID, container name, log options **Response**:
 Container logs (plain text)
+
+### POST /createPodGroup (optional)
+
+Creates the pods of one pod group as a single job. A plugin that implements it
+lists `pod-group-create` in the `capabilities` of its ping answer, and it is
+used only then; status, logs and delete stay per pod.
+
+**Request Body**: `RetrievedPodGroupData` **Response**: `List[CreateStruct]`,
+one per pod in the order of the request, all with the job ID of the group
+
+```json
+{
+  "groupUID": "workload-uid",
+  "pods": [...]  // each pod as sent to /create, in rank order
+}
+```
+
+The order of the pods gives their ranks; rank 0 is the head. Answer 400 with a
+text body for a bad request or a permanent refusal, and 503 when the group
+cannot be taken now.
 
 ## Developing with the Python SDK
 
