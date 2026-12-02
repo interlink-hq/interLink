@@ -12,7 +12,14 @@ pod use cases we mean to support.
 The CI pipeline uses a K3s-based test environment that you can reproduce locally
 without any special cloud account or token. The same three scripts used by the
 GitHub Actions workflow (`k3s-test-setup.sh`, `k3s-test-run.sh`,
-`k3s-test-cleanup.sh`) work on any Linux machine with Docker and Go installed.
+`k3s-test-cleanup.sh`) require a disposable Linux host with Docker and Go installed.
+
+:::warning
+
+These scripts install K3s directly on the host and uninstall it during cleanup.
+Do not run them on a machine with an existing K3s cluster or data you need to keep.
+
+:::
 
 ### Requirements
 
