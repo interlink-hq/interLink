@@ -694,9 +694,12 @@ func LogRetrieval(
 	AddSessionContext(req, sessionContext)
 	req = injectTraceContext(spanCtx, req)
 
-	clientHTTPTransport.DisableKeepAlives = true
-	clientHTTPTransport.MaxIdleConnsPerHost = -1
-	logHTTPClient := &http.Client{Transport: clientHTTPTransport}
+	// The transport is shared with every other call to the interLink API, so the
+	// log-only settings go on a copy instead of changing it for all of them.
+	logHTTPTransport := clientHTTPTransport.Clone()
+	logHTTPTransport.DisableKeepAlives = true
+	logHTTPTransport.MaxIdleConnsPerHost = -1
+	logHTTPClient := &http.Client{Transport: logHTTPTransport}
 
 	resp, err := doRequestWithClient(req, token, logHTTPClient)
 	if err != nil {
