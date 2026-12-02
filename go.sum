@@ -125,8 +125,8 @@ github.com/iancoleman/orderedmap v0.3.0 h1:5cbR2grmZR/DiVt+VJopEhtVs9YGInGIxAoMJ
 github.com/iancoleman/orderedmap v0.3.0/go.mod h1:XuLcCUkdL5owUCQeF2Ue9uuw1EptkJDkXXS7VoV7XGE=
 github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2s0bqwp9tc8=
 github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
-github.com/interlink-hq/virtual-kubelet v0.0.0-20261202153432-f2bbb3f3ae1d h1:Z2mD6mAgvGUZgFIP7zmRI0Mup6a2r4Hkb88Idbzc9YQ=
-github.com/interlink-hq/virtual-kubelet v0.0.0-20261202153432-f2bbb3f3ae1d/go.mod h1:3w8OAGlcYKqJxVLKRB8Q3GM4s9TU48o6tHlClgWNxJ4=
+github.com/interlink-hq/virtual-kubelet v1.14.1 h1:SxSVO/rdfAtGop2vLHdfaswNzembkbipMpG+EZMlK0k=
+github.com/interlink-hq/virtual-kubelet v1.14.1/go.mod h1:3w8OAGlcYKqJxVLKRB8Q3GM4s9TU48o6tHlClgWNxJ4=
 github.com/json-iterator/go v1.1.12 h1:PV8peI4a0ysnczrg+LtxykD8LfKY9ML6u2jnxaEnrnM=
 github.com/json-iterator/go v1.1.12/go.mod h1:e30LSqwooZae/UwlEbR2852Gd8hjQvJoHmT4TnhNGBo=
 github.com/kisielk/errcheck v1.5.0/go.mod h1:pFxgyoBC7bSaBwPgfKdkLd5X25qrDl4LWUI2bnpBCr8=

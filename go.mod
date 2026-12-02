@@ -107,4 +107,4 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
 
-replace github.com/virtual-kubelet/virtual-kubelet => github.com/interlink-hq/virtual-kubelet v0.0.0-20261202153432-f2bbb3f3ae1d
+replace github.com/virtual-kubelet/virtual-kubelet => github.com/interlink-hq/virtual-kubelet v1.14.1
