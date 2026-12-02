@@ -95,7 +95,10 @@ WantedBy=multi-user.target
 
 Only needed for the [in-cluster deployment with a remote plugin](../cookbook/2-incluster.mdx#plugin-on-the-remote-system),
 where the API server reaches its plugin through an SSH tunnel terminating on a
-local Unix socket. Skip this if the plugin runs locally.
+local TCP endpoint. Set `SidecarURL: "http://127.0.0.1"` and
+`SidecarPort: "4001"` in `InterLinkConfig.yaml`; keep the virtual kubelet's
+`InterlinkURL` pointed at the API server's own `InterlinkAddress`. Skip this if
+the plugin runs locally.
 
 ```ini title="/etc/systemd/system/interlink-tunnel.service"
 [Unit]
@@ -108,13 +111,15 @@ Type=simple
 User=interlink
 Group=interlink
 WorkingDirectory=/opt/interlink
-ExecStart=/opt/interlink/bin/ssh-tunnel \
-  -addr "remote-server:22" \
-  -user "interlink" \
-  -keyfile "/opt/interlink/.ssh/id_rsa" \
-  -lsock "/tmp/interlink.sock" \
-  -rport "4000" \
-  -hostkeyfile "/opt/interlink/.ssh/host_key"
+ExecStart=/usr/bin/ssh \
+  -N \
+  -o BatchMode=yes \
+  -o ExitOnForwardFailure=yes \
+  -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile=/opt/interlink/.ssh/known_hosts \
+  -i /opt/interlink/.ssh/id_rsa \
+  -L 127.0.0.1:4001:127.0.0.1:4000 \
+  interlink@remote-server
 
 Restart=always
 RestartSec=10
@@ -138,11 +143,11 @@ by the service user:
 ```bash
 sudo mkdir -p /opt/interlink/.ssh
 sudo cp ~/.ssh/interlink_rsa /opt/interlink/.ssh/id_rsa
-sudo cp ~/.ssh/interlink_host_key /opt/interlink/.ssh/host_key
+sudo cp ~/.ssh/known_hosts /opt/interlink/.ssh/known_hosts
 sudo chown -R interlink:interlink /opt/interlink/.ssh
 sudo chmod 700 /opt/interlink/.ssh
 sudo chmod 600 /opt/interlink/.ssh/id_rsa
-sudo chmod 644 /opt/interlink/.ssh/host_key
+sudo chmod 644 /opt/interlink/.ssh/known_hosts
 ```
 
 When the tunnel is in use, make the API server depend on it so systemd starts
@@ -152,7 +157,6 @@ them in the right order and restarts the API server if the tunnel is bounced:
 [Unit]
 After=interlink-tunnel.service
 Requires=interlink-tunnel.service
-JoinsNamespaceOf=interlink-tunnel.service
 ```
 
 ### InterLink API Server Service
@@ -517,4 +521,3 @@ WatchdogSec=30
 
 This comprehensive systemd setup provides a robust, secure, and manageable
 solution for deploying InterLink components in production environments.
-

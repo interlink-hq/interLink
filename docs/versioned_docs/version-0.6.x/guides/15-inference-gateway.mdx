@@ -10,8 +10,9 @@ One vLLM process serves one model. Several models mean several Deployments and
 several Services, and most clients accept only one base URL.
 
 A gateway in Kubernetes solves this. Clients get one URL and a list of model
-names, and the gateway also holds the API keys and rate limits, which an
-offloaded Pod cannot do.
+names, while credentials and rate limits stay at the cluster boundary. Keeping
+the gateway in-cluster also makes it available independently of offloaded job
+resubmissions.
 
 The example uses LiteLLM. Any gateway that forwards OpenAI-compatible traffic
 works the same way. For installation, keys and budgets see the
@@ -52,5 +53,7 @@ model_list:
 - **The alias stays up, the backend does not.** While a Slurm job is being
   resubmitted, the gateway returns errors for that alias until the new job is
   serving.
-- **Run the gateway in Kubernetes**, not as another offloaded Pod. An offloaded
-  Pod never receives its Secrets, so it would have no keys.
+- **Run the gateway in Kubernetes**, not as another offloaded Pod, to keep
+  credentials local and the endpoint available while backend jobs are
+  resubmitted. Offloaded Pods can receive Secrets, so do not rely on offloading
+  to prevent access to credentials.

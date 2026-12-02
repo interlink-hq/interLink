@@ -404,12 +404,12 @@ Configure your DNS provider to point wildcard subdomains to your ingress control
 
 For each pod, the system generates hostnames using the pattern:
 ```
-{resource-name}-{wstunnel-namespace}.{WildcardDNS}
+{resource-name}-{shadow-namespace}.{WildcardDNS}
 ```
 
 Examples:
-- Pod `web-server` in namespace `default` → `web-server-default-default-wstunnel.tunnel.example.com`
-- Pod `api-gateway` in namespace `apps` → `api-gateway-apps-apps-wstunnel.tunnel.example.com`
+- Pod `web-server` in namespace `default` → `web-server-default-default-shadow.tunnel.example.com`
+- Pod `api-gateway` in namespace `apps` → `api-gateway-apps-apps-shadow.tunnel.example.com`
 
 ---
 
@@ -428,7 +428,7 @@ For a pod with exposed ports, the annotation will contain:
 ```bash
 curl -L https://github.com/erebe/wstunnel/releases/latest/download/wstunnel-linux-x64 -o wstunnel && chmod +x wstunnel
 
-./wstunnel client --http-upgrade-path-prefix a1b2c3d4e5f6 -R tcp://[::]:8080:localhost:8080 -R tcp://[::]:9090:localhost:9090 ws://my-pod-default-default-wstunnel.tunnel.example.com:80
+./wstunnel client --http-upgrade-path-prefix a1b2c3d4e5f6 -R tcp://[::]:8080:localhost:8080 -R tcp://[::]:9090:localhost:9090 ws://my-pod-default-default-shadow.tunnel.example.com:80
 ```
 
 ### Command Structure
@@ -459,7 +459,7 @@ When a pod exposes multiple ports, all ports are included in a single command wi
   -R tcp://[::]:8080:localhost:8080 \
   -R tcp://[::]:9090:localhost:9090 \
   -R tcp://[::]:3000:localhost:3000 \
-  ws://my-pod-default-default-wstunnel.tunnel.example.com:80
+  ws://my-pod-default-default-shadow.tunnel.example.com:80
 ```
 
 ### Custom Client Command
@@ -577,7 +577,7 @@ kubectl logs -l app.kubernetes.io/component=my-pod-wstunnel
 3. **DNS resolution issues**
    ```bash
    # Test DNS resolution
-   nslookup my-pod-default-default-wstunnel.tunnel.example.com
+   nslookup my-pod-default-default-shadow.tunnel.example.com
    
    # Check ingress configuration
    kubectl get ingress my-pod-wstunnel -o yaml
@@ -611,7 +611,7 @@ kubectl describe deployment my-pod-wstunnel
 # Test websocket connection
 curl -i -N -H "Connection: Upgrade" -H "Upgrade: websocket" \
   -H "Sec-WebSocket-Key: test" -H "Sec-WebSocket-Version: 13" \
-  http://my-pod-default-default-wstunnel.tunnel.example.com/your-random-password
+  http://my-pod-default-default-shadow.tunnel.example.com/your-random-password
 
 # Check service endpoints
 kubectl get endpoints my-pod-wstunnel

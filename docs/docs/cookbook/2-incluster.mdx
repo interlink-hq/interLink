@@ -193,29 +193,19 @@ neither.
 1. **SSH access** to the remote system where the plugin runs
 2. **SSH key pair** for authentication
 3. **Network connectivity** from the local system to the remote SSH server
-4. **interLink binary** built with the ssh-tunnel command (`make ssh-tunnel`)
+4. **OpenSSH client** on the host running the API server
 
-#### SSH key setup
+#### SSH key and host verification setup
 
 ```bash
 # Generate SSH key pair
-ssh-keygen -t rsa -b 4096 -f ~/.ssh/interlink_rsa
+ssh-keygen -t rsa -b 4096 -f "$HOME/.ssh/interlink_rsa"
 
 # Copy public key to remote server
-ssh-copy-id -i ~/.ssh/interlink_rsa.pub user@remote-server
+ssh-copy-id -i "$HOME/.ssh/interlink_rsa.pub" user@remote-server
 
-# Test SSH connection
-ssh -i ~/.ssh/interlink_rsa user@remote-server
-```
-
-#### Optional: host key verification
-
-```bash
-# Extract host public key from remote server
-ssh-keyscan -t rsa remote-server > ~/.ssh/interlink_host_key
-
-# Or get it from known_hosts
-ssh-keygen -F remote-server -f ~/.ssh/known_hosts | grep -o 'ssh-rsa.*' > ~/.ssh/interlink_host_key
+# Add the remote host key; verify its fingerprint through a trusted channel first
+ssh-keyscan -H remote-server >> "$HOME/.ssh/known_hosts"
 ```
 
 ### Step 1: point the API server at a Unix socket
@@ -225,9 +215,9 @@ ssh-keygen -F remote-server -f ~/.ssh/known_hosts | grep -o 'ssh-rsa.*' > ~/.ssh
 InterlinkAddress: "unix:///tmp/interlink.sock"
 InterlinkPort: ""  # Not used for Unix sockets
 
-# Remote plugin configuration
-SidecarURL: "http://remote-plugin"
-SidecarPort: "4000"
+# OpenSSH forwards this local endpoint to the remote plugin
+SidecarURL: "http://127.0.0.1"
+SidecarPort: "4001"
 
 VerboseLogging: true
 ErrorsOnlyLogging: false
@@ -248,29 +238,22 @@ NodeLabels:
   "interlink.cern.ch/provider": "remote-hpc"
 ```
 
-### Step 3: start the tunnel
+### Step 3: start the OpenSSH local forward
 
 ```bash
-./bin/ssh-tunnel \
-  -addr "remote-server:22" \
-  -user "username" \
-  -keyfile "~/.ssh/interlink_rsa" \
-  -lsock "/tmp/interlink.sock" \
-  -rport "4000" \
-  -hostkeyfile "~/.ssh/interlink_host_key"   # optional, but recommended
+ssh -N \
+  -o ExitOnForwardFailure=yes \
+  -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+  -i "$HOME/.ssh/interlink_rsa" \
+  -L 127.0.0.1:4001:127.0.0.1:4000 \
+  username@remote-server
 ```
 
-| Option | Description | Required |
-| --- | --- | --- |
-| `-addr` | SSH server address as `hostname:port` | Yes |
-| `-user` | Username for SSH authentication | Yes |
-| `-keyfile` | Path to private key file | Yes |
-| `-lsock` | Path to local Unix socket | Yes |
-| `-rport` | Remote port where the plugin listens | Yes |
-| `-hostkeyfile` | Path to host public key for verification | No |
-
-Start the components in dependency order: tunnel, then API server, then virtual
-kubelet.
+This forwards local `127.0.0.1:4001` to the plugin's `127.0.0.1:4000` on the
+remote host. The API server's `SidecarURL` and `SidecarPort` use the local
+forward, while the virtual kubelet stays connected to the API server's own
+`InterlinkAddress` socket. Start the forward before the API server.
 
 :::note
 
@@ -303,9 +286,9 @@ Match User interlink
 
 ```bash
 # Is the tunnel process alive?
-ps aux | grep ssh-tunnel
+ps aux | grep '[s]sh -N'
 
-# Does the socket answer?
+# Does the API server's socket answer?
 curl -s --unix-socket /tmp/interlink.sock http://unix/pinglink
 
 # Is the plugin listening on the remote side?
