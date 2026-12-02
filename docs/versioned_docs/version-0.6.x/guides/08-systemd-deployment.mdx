@@ -152,6 +152,7 @@ them in the right order and restarts the API server if the tunnel is bounced:
 [Unit]
 After=interlink-tunnel.service
 Requires=interlink-tunnel.service
+JoinsNamespaceOf=interlink-tunnel.service
 ```
 
 ### InterLink API Server Service
