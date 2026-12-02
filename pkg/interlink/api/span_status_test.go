@@ -346,7 +346,7 @@ func TestUpdateCacheHandlerKeepsTheRawBodyOffTheSpan(t *testing.T) {
 	assert.Equal(t, codes.Ok, span.Status.Code)
 
 	for _, attr := range span.Attributes {
-		value := attr.Value.Emit()
+		value := attr.Value.String()
 		assert.NotContains(t, value, "padding", "attribute %s carries the request body", attr.Key)
 		assert.Less(t, len(value), 256, "attribute %s is too large to be an identifier", attr.Key)
 	}
@@ -426,7 +426,7 @@ func TestErrorPluginBodyStaysOutOfSpans(t *testing.T) {
 		assert.NotContains(t, span.Status.Description, pluginBody, "span %s status", span.Name)
 		for _, event := range span.Events {
 			for _, attr := range event.Attributes {
-				assert.NotContains(t, attr.Value.Emit(), pluginBody, "span %s event %s", span.Name, event.Name)
+				assert.NotContains(t, attr.Value.String(), pluginBody, "span %s event %s", span.Name, event.Name)
 			}
 		}
 	}
