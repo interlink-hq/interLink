@@ -1049,8 +1049,18 @@ func populateProjectedVolumeFromDownwardAPI(ctx context.Context, pod *v1.Pod, it
 				log.G(ctx).Warningf("in pod %s unsupported DownwardAPI FieldPath %s in InterLink, ignoring this source...", pod.Name, item.FieldRef.FieldPath)
 			}
 		case item.ResourceFieldRef != nil:
-			// TODO implement DownwardAPI resourceFieldRef if needed.
-			log.G(ctx).Warningf("in pod %s unsupported DownwardAPI resourceFieldRef in InterLink, ignoring this source...", pod.Name)
+			// A volume isn't tied to a container, so the API server requires containerName here.
+			container := findPodContainer(pod, item.ResourceFieldRef.ContainerName)
+			if container == nil {
+				log.G(ctx).Warningf("in pod %s DownwardAPI resourceFieldRef container %q not found, ignoring this source...", pod.Name, item.ResourceFieldRef.ContainerName)
+				continue
+			}
+			value, err := resolveResourceFieldRef(item.ResourceFieldRef, container)
+			if err != nil {
+				log.G(ctx).Warningf("in pod %s DownwardAPI resourceFieldRef %s: %v, ignoring this source...", pod.Name, item.Path, err)
+				continue
+			}
+			projectedVolume.Data[item.Path] = value
 		default:
 			log.G(ctx).Warningf("in pod %s unsupported unknown DownwardAPI in InterLink, ignoring this source...", pod.Name)
 		}
