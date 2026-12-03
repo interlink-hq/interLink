@@ -99,3 +99,41 @@ func TestLogRetrievalSuccessReturnsBody(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "line 1\nline 2\n", string(content))
 }
+
+func TestLogRetrievalLeavesSharedTransportUnchanged(t *testing.T) {
+	config := newLogsServer(t, http.StatusOK, "line 1\n")
+
+	shared := &http.Transport{MaxIdleConnsPerHost: 1000}
+	logs, err := LogRetrieval(context.Background(), config, types.LogStruct{PodName: logsTestPod}, shared, "GetLogs#4")
+	require.NoError(t, err)
+	_, err = io.ReadAll(logs)
+	require.NoError(t, err)
+	require.NoError(t, logs.Close())
+
+	assert.False(t, shared.DisableKeepAlives, "keep-alives must stay enabled on the shared transport")
+	assert.Equal(t, 1000, shared.MaxIdleConnsPerHost)
+}
+
+func TestLogRetrievalConcurrentCallsDoNotRace(t *testing.T) {
+	config := newLogsServer(t, http.StatusOK, "line 1\n")
+	shared := &http.Transport{}
+
+	done := make(chan struct{})
+	for i := range 4 {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			logs, err := LogRetrieval(context.Background(), config, types.LogStruct{PodName: logsTestPod}, shared, "GetLogs#race")
+			if err != nil {
+				t.Errorf("call %d failed: %v", i, err)
+				return
+			}
+			defer logs.Close()
+			if _, err := io.Copy(io.Discard, logs); err != nil {
+				t.Errorf("call %d reading logs failed: %v", i, err)
+			}
+		}()
+	}
+	for range 4 {
+		<-done
+	}
+}
