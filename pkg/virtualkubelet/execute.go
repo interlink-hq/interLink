@@ -1875,6 +1875,19 @@ func checkPodsStatus(ctx context.Context, p *Provider, pod *v1.Pod, token string
 	return nil, err
 }
 
+// setTerminatedReason sets the reason on every terminated container status. Containers kept on
+// the cluster (interlink.eu/disable-offload-containers) aren't reported by the plugin and have no
+// terminated state, so they're left as they are.
+func setTerminatedReason(statuses []v1.ContainerStatus, reason string) {
+	for i := range statuses {
+		if statuses[i].State.Terminated == nil {
+			continue
+		}
+
+		statuses[i].State.Terminated.Reason = reason
+	}
+}
+
 // setPodReadyCondition sets the status of the pod's Ready condition, updating the existing one in
 // place so the other conditions are kept and the pod never ends up with two Ready conditions.
 func setPodReadyCondition(pod *v1.Pod, status v1.ConditionStatus) {
