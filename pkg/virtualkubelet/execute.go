@@ -1817,12 +1817,10 @@ func checkPodsStatus(ctx context.Context, p *Provider, pod *v1.Pod, token string
 						podRefInCluster.Status.Reason = failedReasonInit
 					}
 					// override all the ContainerStatuses to set Reason to failedReason or failedReasonInit
-					for i := range podRefInCluster.Status.ContainerStatuses {
-						if podErrored {
-							podRefInCluster.Status.ContainerStatuses[i].State.Terminated.Reason = failedReason
-						} else {
-							podRefInCluster.Status.ContainerStatuses[i].State.Terminated.Reason = failedReasonInit
-						}
+					if podErrored {
+						setTerminatedReason(podRefInCluster.Status.ContainerStatuses, failedReason)
+					} else {
+						setTerminatedReason(podRefInCluster.Status.ContainerStatuses, failedReasonInit)
 					}
 				} else {
 					podRefInCluster.Status.Conditions = append(podRefInCluster.Status.Conditions, v1.PodCondition{Type: v1.PodReady, Status: v1.ConditionFalse})
@@ -1876,4 +1874,17 @@ func checkPodsStatus(ctx context.Context, p *Provider, pod *v1.Pod, token string
 	}
 
 	return nil, err
+}
+
+// setTerminatedReason sets the reason on every terminated container status. Containers kept on
+// the cluster (interlink.eu/disable-offload-containers) aren't reported by the plugin and have no
+// terminated state, so they're left as they are.
+func setTerminatedReason(statuses []v1.ContainerStatus, reason string) {
+	for i := range statuses {
+		if statuses[i].State.Terminated == nil {
+			continue
+		}
+
+		statuses[i].State.Terminated.Reason = reason
+	}
 }
