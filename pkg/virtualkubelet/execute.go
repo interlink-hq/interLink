@@ -1643,6 +1643,7 @@ func handleContainersUpdate(ctx context.Context, podRemoteStatus types.PodStatus
 		// if it is the first time checking the container, append it to the pod containers, otherwise just update the correct item
 		if !foundCt {
 			podRefInCluster.Status.ContainerStatuses = append(podRefInCluster.Status.ContainerStatuses, containerRemoteStatus)
+			index = len(podRefInCluster.Status.ContainerStatuses) - 1
 		} else {
 			podRefInCluster.Status.ContainerStatuses[index] = containerRemoteStatus
 		}
