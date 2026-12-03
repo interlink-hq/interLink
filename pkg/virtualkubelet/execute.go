@@ -1677,7 +1677,6 @@ func handleContainersUpdate(ctx context.Context, podRemoteStatus types.PodStatus
 			case containerRemoteStatus.State.Running != nil:
 				podRunning = true
 				log.G(ctx).Debug("Pod " + podRemoteStatus.PodName + ": Service " + containerRemoteStatus.Name + " is running on Sidecar")
-				podRefInCluster.Status.Phase = v1.PodPhase(v1.PodReady)
 				podRefInCluster.Status.ContainerStatuses[index].Ready = true
 				podRefInCluster.Status.ContainerStatuses[index].State.Running = containerRemoteStatus.State.Running
 			}
@@ -1823,7 +1822,7 @@ func checkPodsStatus(ctx context.Context, p *Provider, pod *v1.Pod, token string
 						setTerminatedReason(podRefInCluster.Status.ContainerStatuses, failedReasonInit)
 					}
 				} else {
-					podRefInCluster.Status.Conditions = append(podRefInCluster.Status.Conditions, v1.PodCondition{Type: v1.PodReady, Status: v1.ConditionFalse})
+					setPodReadyCondition(podRefInCluster, v1.ConditionFalse)
 					podRefInCluster.Status.Phase = v1.PodSucceeded
 					podRefInCluster.Status.Reason = PodPhaseCompleted
 				}
@@ -1838,7 +1837,7 @@ func checkPodsStatus(ctx context.Context, p *Provider, pod *v1.Pod, token string
 				}
 				if podRunning && podRefInCluster.Status.Phase != v1.PodRunning { // do not update the status if it is already running
 					podRefInCluster.Status.Phase = v1.PodRunning
-					podRefInCluster.Status.Conditions = []v1.PodCondition{{Type: v1.PodReady, Status: v1.ConditionTrue}}
+					setPodReadyCondition(podRefInCluster, v1.ConditionTrue)
 					podRefInCluster.Status.Reason = "Running"
 				}
 				if podRunning {
@@ -1887,4 +1886,27 @@ func setTerminatedReason(statuses []v1.ContainerStatus, reason string) {
 
 		statuses[i].State.Terminated.Reason = reason
 	}
+}
+
+// setPodReadyCondition sets the status of the pod's Ready condition, updating the existing one in
+// place so the other conditions are kept and the pod never ends up with two Ready conditions.
+func setPodReadyCondition(pod *v1.Pod, status v1.ConditionStatus) {
+	for i := range pod.Status.Conditions {
+		if pod.Status.Conditions[i].Type != v1.PodReady {
+			continue
+		}
+
+		if pod.Status.Conditions[i].Status != status {
+			pod.Status.Conditions[i].Status = status
+			pod.Status.Conditions[i].LastTransitionTime = metav1.Now()
+		}
+
+		return
+	}
+
+	pod.Status.Conditions = append(pod.Status.Conditions, v1.PodCondition{
+		Type:               v1.PodReady,
+		Status:             status,
+		LastTransitionTime: metav1.Now(),
+	})
 }
