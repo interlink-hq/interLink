@@ -1816,12 +1816,10 @@ func checkPodsStatus(ctx context.Context, p *Provider, pod *v1.Pod, token string
 						podRefInCluster.Status.Reason = failedReasonInit
 					}
 					// override all the ContainerStatuses to set Reason to failedReason or failedReasonInit
-					for i := range podRefInCluster.Status.ContainerStatuses {
-						if podErrored {
-							podRefInCluster.Status.ContainerStatuses[i].State.Terminated.Reason = failedReason
-						} else {
-							podRefInCluster.Status.ContainerStatuses[i].State.Terminated.Reason = failedReasonInit
-						}
+					if podErrored {
+						setTerminatedReason(podRefInCluster.Status.ContainerStatuses, failedReason)
+					} else {
+						setTerminatedReason(podRefInCluster.Status.ContainerStatuses, failedReasonInit)
 					}
 				} else {
 					setPodReadyCondition(podRefInCluster, v1.ConditionFalse)
