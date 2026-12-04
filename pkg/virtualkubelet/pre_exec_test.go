@@ -14,7 +14,7 @@ import (
 func TestAddReversePreExecKeepsOneCopyAcrossCreates(t *testing.T) {
 	const userPreExec = "module load cuda\n"
 	pod := &v1.Pod{ObjectMeta: metav1.ObjectMeta{
-		Name:        "job",
+		Name:        "train",
 		Namespace:   reverseTestNamespace,
 		Annotations: map[string]string{annPreExec: userPreExec},
 	}}
