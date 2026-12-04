@@ -84,7 +84,7 @@ func (p *Provider) addWstunnelClientAnnotation(ctx context.Context, pod *v1.Pod,
 		if err != nil {
 			return fmt.Errorf("failed to generate full mesh script: %w", err)
 		}
-		pod.Annotations["slurm-job.vk.io/pre-exec"] = script + pod.Annotations["slurm-job.vk.io/pre-exec"]
+		prependPreExec(pod, "mesh", script)
 		log.G(ctx).Infof("Added full mesh pre-exec script to pod %s/%s", pod.Namespace, pod.Name)
 
 		clientPriv := "<CLIENT_PRIVATE_KEY>"
