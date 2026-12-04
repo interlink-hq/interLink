@@ -120,6 +120,7 @@ const (
 	annWGMTU                        = "interlink.eu/wg-mtu"               // optional, default 1280
 	annWgKeepaliveSeconds           = "interlink.eu/wg-keepalive-seconds" // optional, default 25
 	annWSTunnelClientCmds           = "interlink.eu/wstunnel-client-commands"
+	annWSTunnelExtraPorts           = "interlink.eu/wstunnel-extra-ports" // comma-separated port[:name[:protocol]] entries
 	annWGClientSnippet              = "interlink.eu/wireguard-client-snippet"
 	annDisableOffloadContainers     = "interlink.eu/disable-offload-containers"      // comma-separated container names
 	annDisableOffloadInitContainers = "interlink.eu/disable-offload-init-containers" // comma-separated init container names
@@ -1802,69 +1803,42 @@ func (p *Provider) cleanupPartialShadowResources(ctx context.Context, createdRes
 
 // extractPortMappings extracts port mappings for the template
 func extractPortMappings(pod *v1.Pod) []PortMapping {
-	// Use a map to track unique port/protocol combinations and avoid duplicates
-	portMap := make(map[string]PortMapping)
-
-	// Extract ports from container specs
-	for _, container := range pod.Spec.Containers {
-		for _, port := range container.Ports {
-			protocol := string(port.Protocol)
-			if protocol == "" {
-				protocol = DefaultProtocol
-			}
-
-			// Create unique key for port/protocol combination
-			key := fmt.Sprintf("%d-%s", port.ContainerPort, protocol)
-
-			// Only add if not already present (first occurrence wins)
-			if _, exists := portMap[key]; !exists {
-				portMap[key] = PortMapping{
-					Port:     port.ContainerPort,
-					Name:     port.Name,
-					Protocol: protocol,
-				}
-			}
-		}
-	}
-	for _, container := range pod.Spec.InitContainers {
-		for _, port := range container.Ports {
-			protocol := string(port.Protocol)
-			if protocol == "" {
-				protocol = DefaultProtocol
-			}
-
-			// Create unique key for port/protocol combination
-			key := fmt.Sprintf("%d-%s", port.ContainerPort, protocol)
-
-			// Only add if not already present (first occurrence wins)
-			if _, exists := portMap[key]; !exists {
-				portMap[key] = PortMapping{
-					Port:     port.ContainerPort,
-					Name:     port.Name,
-					Protocol: protocol,
-				}
-			}
-		}
-	}
-
-	// Extract additional ports from annotation
-	if extraPorts, exists := pod.Annotations["interlink.eu/wstunnel-extra-ports"]; exists {
-		additionalPorts := parseExtraPortsAnnotation(extraPorts)
-		for _, port := range additionalPorts {
-			// Create unique key for port/protocol combination
-			key := fmt.Sprintf("%d-%s", port.Port, port.Protocol)
-
-			// Only add if not already present (container specs take precedence)
-			if _, exists := portMap[key]; !exists {
-				portMap[key] = port
-			}
-		}
-	}
-
-	// Convert map back to slice
+	// Keep the ports in the order they're declared so the rendered shadow manifests, and the
+	// port its readiness probe checks, are the same every time. seen avoids duplicates.
 	var portMappings []PortMapping
-	for _, portMapping := range portMap {
-		portMappings = append(portMappings, portMapping)
+	seen := make(map[string]bool)
+	add := func(mapping PortMapping) {
+		// Create unique key for port/protocol combination; the first occurrence wins
+		key := fmt.Sprintf("%d-%s", mapping.Port, mapping.Protocol)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		portMappings = append(portMappings, mapping)
+	}
+
+	// Extract ports from container specs, then init containers
+	for _, containers := range [][]v1.Container{pod.Spec.Containers, pod.Spec.InitContainers} {
+		for _, container := range containers {
+			for _, port := range container.Ports {
+				protocol := string(port.Protocol)
+				if protocol == "" {
+					protocol = DefaultProtocol
+				}
+				add(PortMapping{
+					Port:     port.ContainerPort,
+					Name:     port.Name,
+					Protocol: protocol,
+				})
+			}
+		}
+	}
+
+	// Extract additional ports from annotation (container specs take precedence)
+	if extraPorts, exists := pod.Annotations[annWSTunnelExtraPorts]; exists {
+		for _, port := range parseExtraPortsAnnotation(extraPorts) {
+			add(port)
+		}
 	}
 
 	return portMappings
@@ -1918,7 +1892,7 @@ func hasExtraPortsAnnotation(pod *v1.Pod) bool {
 	if pod.Annotations == nil {
 		return false
 	}
-	extraPorts, exists := pod.Annotations["interlink.eu/wstunnel-extra-ports"]
+	extraPorts, exists := pod.Annotations[annWSTunnelExtraPorts]
 	return exists && strings.TrimSpace(extraPorts) != ""
 }
 
