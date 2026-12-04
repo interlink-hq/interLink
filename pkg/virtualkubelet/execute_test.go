@@ -879,6 +879,59 @@ func TestRemoteExecutionHandleProjectedSourceDownwardAPIFieldRef(t *testing.T) {
 	assert.Equal(t, testAnnotationValue, projectedVolume.Data["annotation"])
 }
 
+func TestRemoteExecutionHandleProjectedSourceDownwardAPIResourceFieldRef(t *testing.T) {
+	const worker, cpuLimit = "worker", "limits.cpu"
+	pod := &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: testPodName, Namespace: testNamespace},
+		Spec: v1.PodSpec{
+			InitContainers: []v1.Container{{
+				Name: "setup",
+				Resources: v1.ResourceRequirements{
+					Requests: v1.ResourceList{v1.ResourceCPU: resource.MustParse("250m")},
+				},
+			}},
+			Containers: []v1.Container{{
+				Name: worker,
+				Resources: v1.ResourceRequirements{
+					Limits: v1.ResourceList{
+						v1.ResourceCPU:    resource.MustParse("1500m"),
+						v1.ResourceMemory: resource.MustParse("2Gi"),
+					},
+				},
+			}},
+		},
+	}
+	source := v1.VolumeProjection{
+		DownwardAPI: &v1.DownwardAPIProjection{
+			Items: []v1.DownwardAPIVolumeFile{
+				{Path: "cpu-limit", ResourceFieldRef: &v1.ResourceFieldSelector{ContainerName: worker, Resource: cpuLimit}},
+				{Path: "cpu-limit-milli", ResourceFieldRef: &v1.ResourceFieldSelector{
+					ContainerName: worker, Resource: cpuLimit, Divisor: resource.MustParse("1m"),
+				}},
+				{Path: "mem-limit-mi", ResourceFieldRef: &v1.ResourceFieldSelector{
+					ContainerName: worker, Resource: "limits.memory", Divisor: resource.MustParse("1Mi"),
+				}},
+				{Path: "setup-cpu-request", ResourceFieldRef: &v1.ResourceFieldSelector{
+					ContainerName: "setup", Resource: "requests.cpu", Divisor: resource.MustParse("1m"),
+				}},
+				{Path: "missing-container", ResourceFieldRef: &v1.ResourceFieldSelector{ContainerName: "nope", Resource: cpuLimit}},
+				{Path: "bad-resource", ResourceFieldRef: &v1.ResourceFieldSelector{ContainerName: worker, Resource: "cpu"}},
+			},
+		},
+	}
+	projectedVolume := &v1.ConfigMap{Data: map[string]string{}}
+
+	err := remoteExecutionHandleProjectedSource(context.Background(), &Provider{}, pod, source, projectedVolume)
+	require.NoError(t, err)
+
+	assert.Equal(t, "2", projectedVolume.Data["cpu-limit"])
+	assert.Equal(t, "1500", projectedVolume.Data["cpu-limit-milli"])
+	assert.Equal(t, "2048", projectedVolume.Data["mem-limit-mi"])
+	assert.Equal(t, "250", projectedVolume.Data["setup-cpu-request"])
+	assert.NotContains(t, projectedVolume.Data, "missing-container")
+	assert.NotContains(t, projectedVolume.Data, "bad-resource")
+}
+
 func TestRemoteExecutionHandleVolumesDownwardAPI(t *testing.T) {
 	ctx := context.Background()
 	namespace := testNamespace
