@@ -11,10 +11,13 @@ import (
 	types "github.com/interlink-hq/interlink/pkg/interlink"
 )
 
+// jobPodName names the pod in tests that only need some pod name.
+const jobPodName = "job"
+
 func TestHandleContainersUpdateAppendsStatusesAtTheirOwnIndex(t *testing.T) {
 	// The pod has no container statuses yet, so every remote status is appended.
 	pod := &v1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "job"},
+		ObjectMeta: metav1.ObjectMeta{Name: jobPodName},
 		Spec:       v1.PodSpec{Containers: []v1.Container{{Name: "first"}, {Name: "second"}}},
 	}
 	remote := types.PodStatus{PodName: pod.Name, Containers: []v1.ContainerStatus{

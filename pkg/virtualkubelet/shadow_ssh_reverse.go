@@ -379,10 +379,7 @@ func reversePreExec(rt *ReverseTunnel, podNamespace string) string {
 // addReversePreExec prepends the tunnel set-up to the pod's pre-exec, the way the
 // mesh does, and records it on the Kubernetes object.
 func (p *Provider) addReversePreExec(ctx context.Context, pod *v1.Pod, rt *ReverseTunnel) error {
-	if pod.Annotations == nil {
-		pod.Annotations = make(map[string]string)
-	}
-	pod.Annotations["slurm-job.vk.io/pre-exec"] = reversePreExec(rt, pod.Namespace) + pod.Annotations["slurm-job.vk.io/pre-exec"]
+	prependPreExec(pod, "reverse tunnel", reversePreExec(rt, pod.Namespace))
 	log.G(ctx).Infof("Added reverse tunnel pre-exec to pod %s/%s (%d forwards, socks port %d, bind %s)",
 		pod.Namespace, pod.Name, len(rt.Forwards), rt.SocksPort, rt.Bind)
 
