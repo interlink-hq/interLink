@@ -13,7 +13,7 @@ import (
 
 func TestRunningContainerKeepsPodPhase(t *testing.T) {
 	pod := &v1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "job"},
+		ObjectMeta: metav1.ObjectMeta{Name: jobPodName},
 		Spec:       v1.PodSpec{Containers: []v1.Container{{Name: deleteTestContainer}}},
 		Status: v1.PodStatus{
 			Phase:             v1.PodRunning,

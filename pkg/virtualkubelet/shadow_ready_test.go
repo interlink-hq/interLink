@@ -43,7 +43,7 @@ func TestShadowServing(t *testing.T) {
 
 	t.Run("a pod without ports is not served through a shadow", func(t *testing.T) {
 		portless := &v1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "job", Namespace: testNamespaceDefault, UID: k8stypes.UID("uid-2")},
+			ObjectMeta: metav1.ObjectMeta{Name: jobPodName, Namespace: testNamespaceDefault, UID: k8stypes.UID("uid-2")},
 			Spec:       v1.PodSpec{Containers: []v1.Container{{Name: testAppName}}},
 		}
 		assert.True(t, tunnelProvider(fake.NewSimpleClientset()).shadowServing(t.Context(), portless))
