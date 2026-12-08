@@ -410,10 +410,14 @@ func NewSelfSignedCertificateRetriever(nodeName string, nodeIP net.IP) Crtretrie
 		return &output, expiration, nil
 	}
 
-	// Cache the last generated cert, until it is not expired.
+	// Cache the last generated cert, until it is not expired. GetCertificate
+	// is called concurrently, once per TLS handshake.
+	var mu sync.Mutex
 	var cert *tls.Certificate
 	var expiration time.Time
 	return func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		if cert == nil || expiration.Before(time.Now().AddDate(0, 0, 1)) {
 			var err error
 			cert, expiration, err = creator()
