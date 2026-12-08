@@ -20,6 +20,11 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 )
 
+const (
+	testNodeName   = "test-node"
+	testSignerName = "kubernetes.io/kubelet-serving"
+)
+
 // generateCSRRequest creates a valid CSR request for testing
 func generateCSRRequest(commonName string) []byte {
 	// Generate a key pair
@@ -53,8 +58,8 @@ func generateCSRRequest(commonName string) []byte {
 
 func TestCleanupOldCSRs(t *testing.T) {
 	ctx := context.Background()
-	nodeName := "test-node"
-	signerName := "kubernetes.io/kubelet-serving"
+	nodeName := testNodeName
+	signerName := testSignerName
 	expectedUsername := fmt.Sprintf("system:node:%s", nodeName)
 	expectedCommonName := fmt.Sprintf("system:node:%s", nodeName)
 	otherNodeCommonName := "system:node:other-node"
@@ -282,8 +287,8 @@ func TestCleanupOldCSRs(t *testing.T) {
 
 func TestCleanupOldCSRs_EmptyList(t *testing.T) {
 	ctx := context.Background()
-	nodeName := "test-node"
-	signerName := "kubernetes.io/kubelet-serving"
+	nodeName := testNodeName
+	signerName := testSignerName
 	kubeClient := fake.NewSimpleClientset()
 
 	// Should not error when there are no CSRs
@@ -349,8 +354,8 @@ func TestMonitorCSRWithExistingCertificate(t *testing.T) {
 			})
 			mgr := &persistentCSRManager{
 				kubeClient:   kubeClient,
-				signerName:   "kubernetes.io/kubelet-serving",
-				nodeName:     "test-node",
+				signerName:   testSignerName,
+				nodeName:     testNodeName,
 				pollInterval: 10 * time.Millisecond,
 				cert:         certificateValidBetween(t, now.Add(tt.notBefore), now.Add(tt.notAfter)),
 			}
