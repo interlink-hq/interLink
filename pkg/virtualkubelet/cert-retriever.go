@@ -86,6 +86,8 @@ type persistentCSRManager struct {
 	nodeName   string
 	nodeIP     net.IP
 	certStore  certificate.Store
+	// pollInterval is how often the CSR is checked, 10s when zero
+	pollInterval time.Duration
 
 	mu      sync.RWMutex
 	cert    *tls.Certificate
@@ -158,7 +160,23 @@ func (m *persistentCSRManager) createAndSubmitCSR(ctx context.Context) (string, 
 
 // monitorCSR monitors the CSR and updates the certificate when approved
 func (m *persistentCSRManager) monitorCSR(ctx context.Context) {
-	ticker := time.NewTicker(10 * time.Second)
+	interval := m.pollInterval
+	if interval == 0 {
+		interval = 10 * time.Second
+	}
+
+	// A certificate kept from a previous run is renewed like one just
+	// approved, at 80% of its lifetime, not with a new CSR at startup
+	m.mu.RLock()
+	current := m.cert
+	m.mu.RUnlock()
+	if current != nil && len(current.Certificate) > 0 {
+		if x509Cert, err := x509.ParseCertificate(current.Certificate[0]); err == nil && !waitForRenewal(ctx, x509Cert) {
+			return
+		}
+	}
+
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	var csrName string
@@ -232,41 +250,40 @@ func (m *persistentCSRManager) monitorCSR(ctx context.Context) {
 				x509Cert, err := x509.ParseCertificate(cert.Certificate[0])
 				if err == nil {
 					log.G(ctx).Infof("Certificate valid until %s", x509Cert.NotAfter.Format(time.RFC3339))
-
-					// Calculate when to create new CSR (80% of lifetime)
-					lifetime := x509Cert.NotAfter.Sub(x509Cert.NotBefore)
-					renewAt := x509Cert.NotBefore.Add(time.Duration(float64(lifetime) * 0.8))
-					timeUntilRenew := time.Until(renewAt)
-
-					if timeUntilRenew > 0 {
-						log.G(ctx).Infof("Will create new CSR in %s (at 80%% of certificate lifetime)", timeUntilRenew.Round(time.Minute))
-						// Wait until renewal time
-						timer := time.NewTimer(timeUntilRenew)
-						select {
-						case <-ctx.Done():
-							timer.Stop()
-							return
-						case <-timer.C:
-							log.G(ctx).Info("Certificate approaching expiration, creating new CSR")
-							// Delete old CSR and reset to create new one
-							if err := m.kubeClient.CertificatesV1().CertificateSigningRequests().Delete(ctx, csrName, metav1.DeleteOptions{}); err != nil {
-								log.G(ctx).Warningf("Failed to delete old CSR %s: %v", csrName, err)
-							}
-							csrName = ""
-							keyPEM = nil
-						}
-					} else {
-						// Certificate already near expiration, create new CSR immediately
-						log.G(ctx).Warning("Certificate already near expiration, creating new CSR")
-						if err := m.kubeClient.CertificatesV1().CertificateSigningRequests().Delete(ctx, csrName, metav1.DeleteOptions{}); err != nil {
-							log.G(ctx).Warningf("Failed to delete expired CSR %s: %v", csrName, err)
-						}
-						csrName = ""
-						keyPEM = nil
+					if !waitForRenewal(ctx, x509Cert) {
+						return
 					}
+					log.G(ctx).Info("Certificate approaching expiration, creating new CSR")
+					if err := m.kubeClient.CertificatesV1().CertificateSigningRequests().Delete(ctx, csrName, metav1.DeleteOptions{}); err != nil {
+						log.G(ctx).Warningf("Failed to delete old CSR %s: %v", csrName, err)
+					}
+					csrName = ""
+					keyPEM = nil
 				}
 			}
 		}
+	}
+}
+
+// waitForRenewal waits until 80% of the certificate's lifetime has passed. It
+// returns false if the context ends first.
+func waitForRenewal(ctx context.Context, cert *x509.Certificate) bool {
+	lifetime := cert.NotAfter.Sub(cert.NotBefore)
+	renewAt := cert.NotBefore.Add(time.Duration(float64(lifetime) * 0.8))
+	timeUntilRenew := time.Until(renewAt)
+	if timeUntilRenew <= 0 {
+		log.G(ctx).Warning("Certificate already near expiration, creating new CSR")
+		return ctx.Err() == nil
+	}
+
+	log.G(ctx).Infof("Will create new CSR in %s (at 80%% of certificate lifetime)", timeUntilRenew.Round(time.Minute))
+	timer := time.NewTimer(timeUntilRenew)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 
