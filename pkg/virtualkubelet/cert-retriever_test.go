@@ -4,16 +4,25 @@ import (
 	"context"
 	"crypto/ed25519"
 	cryptorand "crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"math/big"
 	"testing"
 	"time"
 
 	certificates "k8s.io/api/certificates/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+)
+
+const (
+	testNodeName   = "test-node"
+	testSignerName = "kubernetes.io/kubelet-serving"
 )
 
 // generateCSRRequest creates a valid CSR request for testing
@@ -49,8 +58,8 @@ func generateCSRRequest(commonName string) []byte {
 
 func TestCleanupOldCSRs(t *testing.T) {
 	ctx := context.Background()
-	nodeName := "test-node"
-	signerName := "kubernetes.io/kubelet-serving"
+	nodeName := testNodeName
+	signerName := testSignerName
 	expectedUsername := fmt.Sprintf("system:node:%s", nodeName)
 	expectedCommonName := fmt.Sprintf("system:node:%s", nodeName)
 	otherNodeCommonName := "system:node:other-node"
@@ -278,13 +287,95 @@ func TestCleanupOldCSRs(t *testing.T) {
 
 func TestCleanupOldCSRs_EmptyList(t *testing.T) {
 	ctx := context.Background()
-	nodeName := "test-node"
-	signerName := "kubernetes.io/kubelet-serving"
+	nodeName := testNodeName
+	signerName := testSignerName
 	kubeClient := fake.NewSimpleClientset()
 
 	// Should not error when there are no CSRs
 	err := cleanupOldCSRs(ctx, kubeClient, signerName, nodeName)
 	if err != nil {
 		t.Errorf("cleanupOldCSRs should not error with empty CSR list: %v", err)
+	}
+}
+
+// certificateValidBetween returns a self-signed certificate valid from
+// notBefore to notAfter
+func certificateValidBetween(t *testing.T, notBefore, notAfter time.Time) *tls.Certificate {
+	t.Helper()
+	publicKey, privateKey, err := ed25519.GenerateKey(cryptorand.Reader)
+	if err != nil {
+		t.Fatalf("failed to generate key pair: %v", err)
+	}
+	template := &x509.Certificate{
+		Subject:      pkix.Name{CommonName: "system:node:test-node"},
+		SerialNumber: big.NewInt(1),
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
+	}
+	der, err := x509.CreateCertificate(cryptorand.Reader, template, template, publicKey, privateKey)
+	if err != nil {
+		t.Fatalf("failed to create certificate: %v", err)
+	}
+	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: privateKey}
+}
+
+func TestMonitorCSRWithExistingCertificate(t *testing.T) {
+	tests := []struct {
+		name      string
+		notBefore time.Duration
+		notAfter  time.Duration
+		wantCSR   bool
+	}{
+		{
+			name:      "early in its lifetime, no CSR until renewal",
+			notBefore: -time.Hour,
+			notAfter:  9 * time.Hour,
+			wantCSR:   false,
+		},
+		{
+			name:      "past 80% of its lifetime, CSR right away",
+			notBefore: -9 * time.Hour,
+			notAfter:  time.Hour,
+			wantCSR:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Now()
+			kubeClient := fake.NewSimpleClientset()
+			// The fake clientset ignores GenerateName
+			kubeClient.PrependReactor("create", "certificatesigningrequests", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				csr := action.(k8stesting.CreateAction).GetObject().(*certificates.CertificateSigningRequest)
+				if csr.Name == "" {
+					csr.Name = csr.GenerateName + "0"
+				}
+				return false, nil, nil
+			})
+			mgr := &persistentCSRManager{
+				kubeClient:   kubeClient,
+				signerName:   testSignerName,
+				nodeName:     testNodeName,
+				pollInterval: 10 * time.Millisecond,
+				cert:         certificateValidBetween(t, now.Add(tt.notBefore), now.Add(tt.notAfter)),
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				mgr.monitorCSR(ctx)
+			}()
+			<-done
+
+			csrs, err := kubeClient.CertificatesV1().CertificateSigningRequests().List(context.Background(), metav1.ListOptions{})
+			if err != nil {
+				t.Fatalf("Failed to list CSRs: %v", err)
+			}
+			if gotCSR := len(csrs.Items) > 0; gotCSR != tt.wantCSR {
+				t.Errorf("CSR created = %v, want %v", gotCSR, tt.wantCSR)
+			}
+		})
 	}
 }
