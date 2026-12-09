@@ -17,22 +17,34 @@ receiving pods one by one, [Kueue](https://kueue.sigs.k8s.io/) decides which wor
 and an admission check sends each admitted workload to a batch system through an interLink API
 server and plugin, with the same calls a virtual kubelet makes.
 
-- **A site is a Kueue AdmissionCheck.** A workload sent to a site's queue is submitted there as one
-  batch job. While the job waits in the batch system's queue the check stays `Pending`, with the
-  job's state in its message; Kueue admits the workload once the job starts.
-- **Gangs are one allocation.** A workload of several pods (an indexed Job, a JobSet, a TrainJob,
-  a KubeRay RayJob or RayCluster, a Kueue pod group) becomes a single batch job through the API
-  server's `/createPodGroup`, with no pod created before the allocation exists.
-- **Each user brings their own identity.** An executor runs in each user namespace, next to an
-  interLink API server and plugin that use that user's credentials. No component of the cluster
-  holds every user's credentials.
-- **Pods look as usual.** Each site is one node, which the offload controller runs: the workload's
-  pods are bound to it and show the job's state, and `kubectl get pods` and `kubectl logs` work as
-  on any node.
+Each site is a Kueue AdmissionCheck. A workload sent to a site's queue is submitted there as one
+batch job; while the job waits in the batch system's queue the check stays `Pending`, with the job's
+state in its message, and Kueue admits the workload once the job starts.
 
-Kueue's quotas, cohorts, fair sharing and priorities then apply to the remote resources as to the
-cluster's own. The Slurm plugin is the first backend; another interLink plugin can serve as one,
-and runs gangs once it takes a pod group in one call.
+## What it adds
+
+- **Multi-tenancy.** Each user namespace gets its own executor, a small controller that runs the
+  namespace's workloads through an interLink API server and plugin next to it, with that user's own
+  account and credentials. No component of the cluster holds every user's credentials, and each
+  project's quota at a site is a Kueue Cohort.
+- **Gang scheduling.** A workload of several pods (an indexed Job, a JobSet, a TrainJob, a KubeRay
+  RayJob or RayCluster, a Kueue pod group) is one batch allocation, all or nothing, through the API
+  server's `/createPodGroup`: no partial gang holds nodes, and no pod starts before the allocation.
+- **Kueue's queueing on HPC resources.** Quotas, cohorts and borrowing, and priority order apply to
+  the remote resources.
+- **HPC time accounting with Kueue's own metrics.** A workload is admitted only when its batch job
+  starts, so `kueue_cluster_queue_resource_usage` (with Kueue's
+  `metrics.enableClusterQueueResources: true`), and per user namespace
+  `kueue_local_queue_resource_usage` (on by default from Kueue 0.17; on 0.16, feature gate
+  `LocalQueueMetrics=true`), count the resources the running jobs
+  request; a project's figure is the sum over its ClusterQueues. The time spent in the site's queue
+  shows as `kueue_admission_checks_wait_time_seconds`.
+- **Ordinary workloads, seen as usual.** Users submit Jobs, JobSets, TrainJobs or Ray jobs with a
+  queue label and no node selector. The pods appear on one node per site, which the offload
+  controller runs, and `kubectl get pods` and `kubectl logs` work as on any node.
+
+The Slurm plugin is the first backend; another interLink plugin can serve as one, and runs gangs
+once it takes a pod group in one call.
 
 ## Deploy
 
