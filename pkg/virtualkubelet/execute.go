@@ -748,7 +748,14 @@ func addKubernetesServicesEnvVars(ctx context.Context, config Config, pod *v1.Po
 		return
 	}
 
+	// Like the kubelet, the pod's own env wins: a name the container already sets
+	// (through env, or envFrom once resolved) is left alone.
 	appendEnvVar := func(envs *[]v1.EnvVar, name string, value string) {
+		for _, e := range *envs {
+			if e.Name == name {
+				return
+			}
+		}
 		envVar := v1.EnvVar{
 			Name:  name,
 			Value: value,
@@ -1506,14 +1513,15 @@ func RemoteExecution(ctx context.Context, config Config, p *Provider, pod *v1.Po
 			return err
 		}
 
-		addKubernetesServicesEnvVars(ctx, config, podToOffload)
-
 		for i := range podToOffload.Spec.InitContainers {
 			resolveEnvFromRefs(ctx, p, podToOffload, &podToOffload.Spec.InitContainers[i])
 		}
 		for i := range podToOffload.Spec.Containers {
 			resolveEnvFromRefs(ctx, p, podToOffload, &podToOffload.Spec.Containers[i])
 		}
+
+		// After envFrom, so keys from a ConfigMap or Secret take precedence too.
+		addKubernetesServicesEnvVars(ctx, config, podToOffload)
 
 		if config.SkipDownwardAPIResolution {
 			log.G(ctx).Info("SkipDownwardAPIResolution is set to true")

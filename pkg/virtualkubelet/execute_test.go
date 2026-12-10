@@ -1618,3 +1618,72 @@ func TestRemoteExecutionHandleVolumesWaitingForConfigMap(t *testing.T) {
 		}
 	})
 }
+
+// The KUBERNETES_* vars the VK adds must not override what the pod sets itself,
+// either directly in env or through envFrom, the same precedence the kubelet uses.
+// See issue #652.
+func TestRemoteExecutionKeepsContainerServiceEnv(t *testing.T) {
+	const (
+		ownHost    = "10.0.0.1"
+		fromCMPort = "8443"
+		podUID     = "svc-env-uid"
+	)
+
+	pod := &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: testPodName, Namespace: testNamespace, UID: podUID},
+		Spec: v1.PodSpec{
+			Containers: []v1.Container{{
+				Name: "main",
+				Env:  []v1.EnvVar{{Name: "KUBERNETES_SERVICE_HOST", Value: ownHost}},
+				EnvFrom: []v1.EnvFromSource{{
+					ConfigMapRef: &v1.ConfigMapEnvSource{
+						LocalObjectReference: v1.LocalObjectReference{Name: "api"},
+					},
+				}},
+			}},
+		},
+	}
+
+	var sent types.PodCreateRequests
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Errorf("decoding the create request failed: %v", err)
+		}
+		if _, err := io.WriteString(w, `{"PodUID":"`+podUID+`","PodJID":"1"}`); err != nil {
+			t.Errorf("writing the test response failed: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	host, port, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
+	require.NoError(t, err)
+
+	p := &Provider{
+		clientSet: fake.NewSimpleClientset(
+			pod.DeepCopy(),
+			&v1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: testNamespace},
+				Data:       map[string]string{"KUBERNETES_SERVICE_PORT": fromCMPort},
+			},
+		),
+		notifier: func(*v1.Pod) {},
+	}
+	config := Config{
+		InterlinkURL:      "http://" + host,
+		InterlinkPort:     port,
+		KubernetesAPIAddr: "192.168.1.10",
+		KubernetesAPIPort: "6443",
+	}
+
+	require.NoError(t, RemoteExecution(context.Background(), config, p, pod, CREATE))
+	require.Len(t, sent.Pod.Spec.Containers, 1)
+
+	values := map[string][]string{}
+	for _, e := range sent.Pod.Spec.Containers[0].Env {
+		values[e.Name] = append(values[e.Name], e.Value)
+	}
+	assert.Equal(t, []string{ownHost}, values["KUBERNETES_SERVICE_HOST"])
+	assert.Equal(t, []string{fromCMPort}, values["KUBERNETES_SERVICE_PORT"])
+	// Names the pod doesn't set are still added.
+	assert.Equal(t, []string{"tcp://192.168.1.10:6443"}, values["KUBERNETES_PORT"])
+}
