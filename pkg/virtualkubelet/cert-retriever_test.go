@@ -10,6 +10,8 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -377,5 +379,33 @@ func TestMonitorCSRWithExistingCertificate(t *testing.T) {
 				t.Errorf("CSR created = %v, want %v", gotCSR, tt.wantCSR)
 			}
 		})
+	}
+}
+
+func TestSelfSignedCertificateRetrieverConcurrentHandshakes(t *testing.T) {
+	retriever := NewSelfSignedCertificateRetriever("vk-node", net.ParseIP("10.0.0.1"))
+
+	const handshakes = 16
+	certs := make([]*tls.Certificate, handshakes)
+	var wg sync.WaitGroup
+	for i := range handshakes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cert, err := retriever(nil)
+			if err != nil {
+				t.Errorf("retriever returned error: %v", err)
+				return
+			}
+			certs[i] = cert
+		}()
+	}
+	wg.Wait()
+
+	// Every handshake gets the one cached certificate
+	for i, cert := range certs {
+		if cert != certs[0] {
+			t.Fatalf("handshake %d got a different certificate than handshake 0", i)
+		}
 	}
 }
