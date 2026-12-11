@@ -1624,10 +1624,15 @@ func handleInitContainersUpdate(ctx context.Context, podRemoteStatus types.PodSt
 			podRefInCluster.Status.InitContainerStatuses[index].State.Terminated.ExitCode = containerRemoteStatus.State.Terminated.ExitCode
 			podRefInCluster.Status.InitContainerStatuses[index].State.Terminated.Reason = PodPhaseCompleted
 			if containerRemoteStatus.State.Terminated.ExitCode != 0 {
-				podErrored = true
-				failedReason = "Error: " + strconv.Itoa(int(containerRemoteStatus.State.Terminated.ExitCode))
-				podRefInCluster.Status.InitContainerStatuses[index].State.Terminated.Reason = failedReason
+				reason := "Error: " + strconv.Itoa(int(containerRemoteStatus.State.Terminated.ExitCode))
+				podRefInCluster.Status.InitContainerStatuses[index].State.Terminated.Reason = reason
 				log.G(ctx).Error("Container " + containerRemoteStatus.Name + " exited with error: " + strconv.Itoa(int(containerRemoteStatus.State.Terminated.ExitCode)))
+				// Like the kubelet, a sidecar's exit code doesn't decide the pod's outcome:
+				// sidecars are usually stopped with a signal once the main containers are done.
+				if !sidecars[containerRemoteStatus.Name] {
+					podErrored = true
+					failedReason = reason
+				}
 			}
 		case containerRemoteStatus.State.Waiting != nil:
 			log.G(ctx).Info("Pod " + podRemoteStatus.PodName + ": Service " + containerRemoteStatus.Name + " is setting up on Sidecar")
