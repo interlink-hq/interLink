@@ -1,0 +1,160 @@
+---
+sidebar_position: 3
+---
+
+# Kueue offload (experimental)
+
+:::warning
+
+[kueue-offload](https://github.com/interlink-hq/kueue-offload) is experimental and changes often.
+Its repository has the current manifests and documentation; the examples below show the shape of
+a deployment, not a reference.
+
+:::
+
+kueue-offload submits workloads through interLink rather than sending individual pods through the
+virtual kubelet. [Kueue](https://kueue.sigs.k8s.io/) first reserves quota for the workload. The
+admission-check controller then hands the workload to the user's executor, which submits it to the
+batch system through the interLink API server and plugin.
+
+Each site is a Kueue AdmissionCheck. A workload sent to a site's queue is submitted there as one
+batch job; while the job waits in the batch system's queue the check stays `Pending`, with the job's
+state in its message, and Kueue admits the workload once the job starts.
+
+## What it adds
+
+- **Multi-tenancy.** Each user namespace gets its own executor, a small controller that runs the
+  namespace's workloads through an interLink API server and plugin next to it, with that user's own
+  account and credentials. No component of the cluster holds every user's credentials, and each
+  project's quota at a site is a Kueue Cohort.
+- **Gang scheduling.** A workload of several pods (an indexed Job, a JobSet, a TrainJob, a KubeRay
+  RayJob or RayCluster, a Kueue pod group) is one batch allocation, all or nothing, through the API
+  server's `/createPodGroup`: no partial gang holds nodes, and no pod starts before the allocation.
+- **Kueue's queueing on HPC resources.** Each combination of site, HPC project and batch queue the
+  project may submit to is its own ClusterQueue, so the cluster mirrors the HPC allocations at their
+  finest grain. Kueue's multi-tenancy then decides who uses which: a user namespace reaches a
+  ClusterQueue through a LocalQueue, one user can hold LocalQueues to several HPC queues, and one
+  HPC queue serves every user allowed on it.
+- **Admitted resource usage.** Kueue reports admitted resource requests through
+  `kueue_cluster_queue_resource_usage` and `kueue_local_queue_resource_usage`, not measured HPC use
+  or billable time. `kueue_cluster_queue_resource_reservation` and
+  `kueue_local_queue_resource_reservation` also include waiting jobs that reserve quota.
+- **Ordinary workloads, seen as usual.** Users submit Jobs, JobSets, TrainJobs or Ray jobs with a
+  queue label and no node selector. The pods appear on one node per site, which the offload
+  controller runs, and `kubectl get pods` and `kubectl logs` work as on any node.
+
+The Slurm plugin is the first backend; another interLink plugin can serve as one, and runs gangs
+once it takes a pod group in one call.
+
+## Deploy
+
+It needs Kubernetes 1.30 or later, Kueue v0.16 or later and the interLink API server 0.6.4-pre3 or
+later, which has `/createPodGroup`. For Slurm, use the plugin 0.6.4-pre3 or later and set
+`GangSchedulingEnabled: true` for gang jobs. Mount a job directory shared with the site's filesystem
+at the same path on the executor and plugin, as the
+[executor template](https://github.com/interlink-hq/kueue-offload/blob/main/config/samples/membership/executor-template.yaml)
+and [job-directory design](https://github.com/interlink-hq/kueue-offload/blob/main/docs/design.md#job-directory)
+describe.
+
+Install [Kueue](https://kueue.sigs.k8s.io/docs/installation/) first, then install Kyverno (or
+another engine that can enforce the rules). Apply all three mutating admission rules described in
+the [virtual-node design](https://github.com/interlink-hq/kueue-offload/blob/main/docs/design.md#virtual-node):
+remove the time limits from Pod not-ready/unreachable tolerations, set the Pod `schedulerName` to
+`kueue-offload`, and set `backoffLimit: 0` on Jobs. Installing Kyverno alone does not apply these
+rules. Plain pods and Jobs need them or a plain pod may be evicted after five minutes on an unready
+node and cancel its batch job.
+
+Then, from a clone of the repository:
+
+```bash
+git clone https://github.com/interlink-hq/kueue-offload
+cd kueue-offload
+kubectl apply --server-side -k config/default     # CRDs, the offload controller
+kubectl apply --server-side -k config/membership  # the membership controllers' RBAC
+```
+
+The default deployment needs permission to patch and delete each site node and to patch that node's
+status, scoped to its name:
+
+```yaml
+apiGroups: [""]
+resources: [nodes]
+resourceNames: [hpc-a-vk]
+verbs: [patch, delete]
+---
+apiGroups: [""]
+resources: [nodes/status]
+resourceNames: [hpc-a-vk]
+verbs: [patch]
+```
+
+Bind this to the `kueue-offload` ServiceAccount in the `kueue-offload` namespace. Repeat it with
+the node name `<OffloadConfig>-vk` for every site.
+
+Each site needs its own `OffloadWorker`, `OffloadConfig`, membership objects, and membership
+Deployment. Edit and apply the
+[per-site manifests](https://github.com/interlink-hq/kueue-offload/tree/main/config/samples/membership)
+before adding workloads:
+
+```bash
+kubectl apply --server-side -k config/samples/membership
+```
+
+The sample's `OffloadWorker hpc-a` must have a usable `spec.loginEndpoint`; the AdmissionCheck stays
+inactive until that worker is `Active`. It also creates the membership resources only after the
+sample manager runs with `--site=hpc-a`; for another site, change the site name consistently in
+the `OffloadConfig`, worker, associations, executor template and manager.
+
+Create Kueue's `ResourceFlavor` objects for the site's batch queues and an `AdmissionCheck` that
+points at the site's `OffloadConfig`:
+
+```yaml
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: AdmissionCheck
+metadata:
+  name: hpc-a
+spec:
+  controllerName: interlink.eu/offload
+  parameters: {apiGroup: interlink.eu, kind: OffloadConfig, name: hpc-a}
+```
+
+A membership controller per site creates the ClusterQueues, the LocalQueues of each user namespace
+and its executor from the site's accounts. The repository describes every object of a site.
+
+## Use
+
+A user writes an ordinary Job (or a JobSet, a TrainJob, a KubeRay RayJob or RayCluster, a plain
+pod) with a site's queue and no node selector:
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: train
+  labels: {kueue.x-k8s.io/queue-name: hpc-a-proj42}
+  annotations: {interlink.eu/time-limit: "01:00:00"}
+spec:
+  parallelism: 2
+  completions: 2
+  completionMode: Indexed
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: train
+        image: registry.example.org/train:1.0
+        command: [python, train.py]
+        resources:
+          requests: {cpu: "16", memory: 64Gi, nvidia.com/gpu: "4"}
+          limits: {nvidia.com/gpu: "4"}
+```
+
+The two pods become one batch job of two members. The Workload's admission check follows it:
+
+```bash
+kubectl describe workload <name>      # the check's message: "job 123 queued", then running
+kubectl get pods -o wide              # the pods on the site's node, hpc-a-vk, once the job runs
+kubectl logs train-0-xxxxx            # the job's output for that pod, also with -f
+```
+
+Deleting the Job cancels the batch job.
