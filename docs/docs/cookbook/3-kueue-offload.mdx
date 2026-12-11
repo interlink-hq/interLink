@@ -12,10 +12,10 @@ a deployment, not a reference.
 
 :::
 
-kueue-offload is another way to offload workloads with interLink. Instead of the virtual kubelet
-receiving pods one by one, [Kueue](https://kueue.sigs.k8s.io/) decides which workloads run and when,
-and an admission check sends each admitted workload to a batch system through an interLink API
-server and plugin, with the same calls a virtual kubelet makes.
+kueue-offload submits workloads through interLink rather than sending individual pods through the
+virtual kubelet. [Kueue](https://kueue.sigs.k8s.io/) first reserves quota for the workload. The
+admission-check controller then hands the workload to the user's executor, which submits it to the
+batch system through the interLink API server and plugin.
 
 Each site is a Kueue AdmissionCheck. A workload sent to a site's queue is submitted there as one
 batch job; while the job waits in the batch system's queue the check stays `Pending`, with the job's
