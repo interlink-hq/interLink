@@ -80,3 +80,36 @@ func TestRunningRegularInitStillHoldsPod(t *testing.T) {
 	require.NotNil(t, pod.Status.ContainerStatuses[0].State.Waiting)
 	assert.Equal(t, "Init:1/2", pod.Status.ContainerStatuses[0].State.Waiting.Reason)
 }
+
+// A sidecar stopped with a signal after the main containers finish exits non-zero, which
+// must not turn a pod whose containers all succeeded into a failed one.
+func TestSidecarExitCodeDoesNotFailPod(t *testing.T) {
+	pod := podWithOffloadedSidecar()
+	remote := types.PodStatus{
+		PodName: pod.Name,
+		InitContainers: []v1.ContainerStatus{
+			{Name: prepareName, State: exitedState},
+			{Name: sidecarName, State: v1.ContainerState{Terminated: &v1.ContainerStateTerminated{ExitCode: 143}}},
+		},
+		Containers: []v1.ContainerStatus{{Name: deleteTestContainer, State: exitedState}},
+	}
+
+	_, _, errored, _, _ := handleInitContainersUpdate(t.Context(), remote, pod, 2)
+	assert.False(t, errored)
+	require.Len(t, pod.Status.InitContainerStatuses, 2)
+	assert.Equal(t, "Error: 143", pod.Status.InitContainerStatuses[1].State.Terminated.Reason)
+}
+
+func TestRegularInitExitCodeStillFailsPod(t *testing.T) {
+	pod := podWithOffloadedSidecar()
+	remote := types.PodStatus{
+		PodName: pod.Name,
+		InitContainers: []v1.ContainerStatus{
+			{Name: prepareName, State: v1.ContainerState{Terminated: &v1.ContainerStateTerminated{ExitCode: 1}}},
+		},
+	}
+
+	_, _, errored, reason, _ := handleInitContainersUpdate(t.Context(), remote, pod, 2)
+	assert.True(t, errored)
+	assert.Equal(t, "Error: 1", reason)
+}
