@@ -1592,6 +1592,13 @@ func handleInitContainersUpdate(ctx context.Context, podRemoteStatus types.PodSt
 	podWaitingForInitContainers := false
 	podInit := false
 
+	sidecars := map[string]bool{}
+	for _, c := range podRefInCluster.Spec.InitContainers {
+		if isSidecar(c) {
+			sidecars[c.Name] = true
+		}
+	}
+
 	for _, containerRemoteStatus := range podRemoteStatus.InitContainers {
 		index := 0
 		foundCt := false
@@ -1627,7 +1634,13 @@ func handleInitContainersUpdate(ctx context.Context, podRemoteStatus types.PodSt
 			podWaitingForInitContainers = true
 			podRefInCluster.Status.InitContainerStatuses[index].State.Waiting = containerRemoteStatus.State.Waiting
 		case containerRemoteStatus.State.Running != nil:
-			podInit = true
+			// A native sidecar keeps running next to the other containers, so once it
+			// has started it no longer holds the pod in its init phase.
+			if sidecars[containerRemoteStatus.Name] {
+				counterOfTerminatedInitContainers++
+			} else {
+				podInit = true
+			}
 			log.G(ctx).Debug("Pod " + podRemoteStatus.PodName + ": Service " + containerRemoteStatus.Name + " is running on Sidecar")
 			podRefInCluster.Status.InitContainerStatuses[index].State.Running = containerRemoteStatus.State.Running
 			podRefInCluster.Status.InitContainerStatuses[index].State.Waiting = nil
