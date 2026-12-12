@@ -37,6 +37,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -2917,30 +2918,29 @@ func (p *Provider) RetrievePodsFromCluster(ctx context.Context) error {
 
 	log.G(ctx).Info("Retrieving ALL Pods registered to the cluster and owned by VK")
 
-	namespaces, err := p.clientSet.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+	// One list across all namespaces, filtered by the API server to the pods
+	// bound to this node, the same way the kubelet lists its own pods. Walking
+	// every namespace cost one call per namespace and pulled every pod of the
+	// cluster, and a failed call was only returned when it was the last one.
+	podsList, err := p.clientSet.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{
+		FieldSelector: fields.OneTermEqualSelector("spec.nodeName", p.nodeName).String(),
+	})
 	if err != nil {
-		log.G(ctx).Error("Unable to retrieve all namespaces available in the cluster")
+		log.G(ctx).Errorf("Unable to retrieve the pods bound to node %s: %v", p.nodeName, err)
 		return err
 	}
 
-	for _, ns := range namespaces.Items {
-		podsList, err := p.clientSet.CoreV1().Pods(ns.Name).List(ctx, metav1.ListOptions{})
-		if err != nil {
-			log.G(ctx).Warning("Unable to retrieve pods from the namespace " + ns.Name)
+	for i := range podsList.Items {
+		pod := &podsList.Items[i]
+		if CheckIfAnnotationExists(pod, "JobID") && p.nodeName == pod.Spec.NodeName {
+			p.podsMu.Lock()
+			p.pods[string(pod.UID)] = pod
+			p.podsMu.Unlock()
+			p.notifier(pod)
 		}
-		for i := range podsList.Items {
-			pod := &podsList.Items[i]
-			if CheckIfAnnotationExists(pod, "JobID") && p.nodeName == pod.Spec.NodeName {
-				p.podsMu.Lock()
-				p.pods[string(pod.UID)] = pod
-				p.podsMu.Unlock()
-				p.notifier(pod)
-			}
-		}
-
 	}
 
-	return err
+	return nil
 }
 
 // CheckIfAnnotationExists checks if a specific annotation (key) is available between the annotation of a pod
