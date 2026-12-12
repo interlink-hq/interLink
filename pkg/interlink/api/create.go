@@ -29,6 +29,8 @@ import (
 // HTTP Status Codes:
 //   - 200: Pod creation request processed successfully
 //   - 500: Internal server error (configuration issues, sidecar communication failures)
+//   - Other codes: relayed from the sidecar plugin, or from the JobScriptBuilderURL when
+//     building the job script fails
 func (h *InterLinkHandler) CreateHandler(w http.ResponseWriter, r *http.Request) {
 	start := time.Now().UnixMicro()
 	ctx, span, sessionContext := h.startAPITrace(r, "CreateAPI", "/create", start)
@@ -54,10 +56,7 @@ func (h *InterLinkHandler) CreateHandler(w http.ResponseWriter, r *http.Request)
 	}
 	setRequestBodySize(span, bodyBytes)
 
-	var req *http.Request // request to forward to sidecar
-	// Set once the job-script builder has answered: its code has already been
-	// sent to the client, so a later failure must not replace it on the span.
-	upstreamAnswered := false
+	var req *http.Request           // request to forward to sidecar
 	var pod types.PodCreateRequests // request for interlink
 	err = json.Unmarshal(bodyBytes, &pod)
 	if err != nil {
@@ -134,13 +133,19 @@ func (h *InterLinkHandler) CreateHandler(w http.ResponseWriter, r *http.Request)
 		// No ForwardAccessToken here, deliberately: JobScriptBuilderURL comes
 		// from the pod spec, so it can point anywhere, including outside the
 		// deployment. The caller's token must not leave the trust boundary.
-		bodyBytesResp, err := ReqWithError(ctx, req, w, start, span, false, true, sessionContext, http.DefaultClient)
+		// ReqWithError writes the builder's status code to its ResponseWriter.
+		// The caller must not get it: it is answered once, by the plugin's
+		// create below, or with the builder's error if that fails.
+		var builderStatus statusRecorder
+		bodyBytesResp, err := ReqWithError(ctx, req, &builderStatus, start, span, false, true, sessionContext, http.DefaultClient)
 		if err != nil {
-			// ReqWithError has already marked the span as failed.
-			log.G(h.Ctx).Errorf("JobScriptBuilder request failed: %v", err)
+			statusCode = builderStatus.code
+			if statusCode == 0 || statusCode == http.StatusOK {
+				statusCode = http.StatusInternalServerError
+			}
+			writePodGroupError(h.Ctx, w, span, statusCode, fmt.Errorf("JobScriptBuilder request failed: %w", err))
 			return
 		}
-		upstreamAnswered = true
 
 		log.G(h.Ctx).Debugf("Received response from JobScriptBuilder: %s", string(bodyBytesResp))
 
@@ -170,7 +175,7 @@ func (h *InterLinkHandler) CreateHandler(w http.ResponseWriter, r *http.Request)
 		statusCode = http.StatusInternalServerError
 		w.WriteHeader(statusCode)
 		log.G(h.Ctx).Error(err)
-		types.SetSpanError(span, failureSpanCode(statusCode, upstreamAnswered), err)
+		types.SetSpanError(span, statusCode, err)
 		return
 	}
 	log.G(h.Ctx).Debug(string(bodyBytes))
@@ -182,7 +187,7 @@ func (h *InterLinkHandler) CreateHandler(w http.ResponseWriter, r *http.Request)
 		statusCode = http.StatusInternalServerError
 		w.WriteHeader(statusCode)
 		log.G(h.Ctx).Error(err)
-		types.SetSpanError(span, failureSpanCode(statusCode, upstreamAnswered), err)
+		types.SetSpanError(span, statusCode, err)
 		return
 	}
 
