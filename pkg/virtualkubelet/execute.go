@@ -817,6 +817,16 @@ func setProjectedSecretValue(projectedVolume *v1.ConfigMap, path string, value [
 	projectedVolume.BinaryData[path] = value
 }
 
+// setProjectedBinaryValue stores a ConfigMap binaryData value in the projected volume.
+// Like the kubelet, binaryData is kept as raw bytes, whatever its content.
+func setProjectedBinaryValue(projectedVolume *v1.ConfigMap, path string, value []byte) {
+	delete(projectedVolume.Data, path)
+	if projectedVolume.BinaryData == nil {
+		projectedVolume.BinaryData = make(map[string][]byte)
+	}
+	projectedVolume.BinaryData[path] = value
+}
+
 // Handle projected sources and fills the projectedVolume object.
 func remoteExecutionHandleProjectedSource(
 	ctx context.Context, p *Provider, pod *v1.Pod, source v1.VolumeProjection, projectedVolume *v1.ConfigMap,
@@ -918,10 +928,15 @@ func remoteExecutionHandleProjectedSource(
 				for key, value := range cfgmap.Data {
 					projectedVolume.Data[key] = value
 				}
+				for key, value := range cfgmap.BinaryData {
+					setProjectedBinaryValue(projectedVolume, key, value)
+				}
 			} else {
 				for _, item := range source.ConfigMap.Items {
 					if value, ok := cfgmap.Data[item.Key]; ok {
 						projectedVolume.Data[item.Path] = value
+					} else if value, ok := cfgmap.BinaryData[item.Key]; ok {
+						setProjectedBinaryValue(projectedVolume, item.Path, value)
 					} else if !optional {
 						return fmt.Errorf("error during retrieval of key %s of (existing) ConfigMap %s", item.Key, source.ConfigMap.Name)
 					}

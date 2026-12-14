@@ -764,8 +764,8 @@ func TestRemoteExecutionHandleProjectedSourceSecret(t *testing.T) {
 	}
 }
 
-func TestRemoteExecutionHandleProjectedSourceSecretBinary(t *testing.T) {
-	const testSecretName = "binary-secret"
+func TestRemoteExecutionHandleProjectedSourceBinary(t *testing.T) {
+	const testSourceName = "binary-source"
 	ctx := context.Background()
 	const (
 		textKey   = "text"
@@ -775,14 +775,27 @@ func TestRemoteExecutionHandleProjectedSourceSecretBinary(t *testing.T) {
 	binary := []byte{0xff, 0xfe, 0x00, 0x80, 'a'}
 
 	pod := &v1.Pod{ObjectMeta: metav1.ObjectMeta{Name: testPodName, Namespace: testNamespace}}
-	fakeClient := fake.NewSimpleClientset(&v1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: testSecretName, Namespace: testNamespace},
-		Data: map[string][]byte{
-			textKey: []byte(textValue),
-			binKey:  binary,
-		},
-	})
+	meta := metav1.ObjectMeta{Name: testSourceName, Namespace: testNamespace}
+	fakeClient := fake.NewSimpleClientset(
+		// A Secret keeps every value in Data, the non-UTF-8 one must still end up as BinaryData.
+		&v1.Secret{ObjectMeta: meta, Data: map[string][]byte{textKey: []byte(textValue), binKey: binary}},
+		// A ConfigMap keeps binary values in BinaryData, which must be projected too.
+		&v1.ConfigMap{ObjectMeta: meta, Data: map[string]string{textKey: textValue}, BinaryData: map[string][]byte{binKey: binary}},
+	)
 	p := &Provider{clientSet: fakeClient}
+
+	sources := map[string]func(items []v1.KeyToPath) v1.VolumeProjection{
+		"secret": func(items []v1.KeyToPath) v1.VolumeProjection {
+			return v1.VolumeProjection{Secret: &v1.SecretProjection{
+				LocalObjectReference: v1.LocalObjectReference{Name: testSourceName}, Items: items,
+			}}
+		},
+		"configmap": func(items []v1.KeyToPath) v1.VolumeProjection {
+			return v1.VolumeProjection{ConfigMap: &v1.ConfigMapProjection{
+				LocalObjectReference: v1.LocalObjectReference{Name: testSourceName}, Items: items,
+			}}
+		},
+	}
 
 	tests := []struct {
 		name         string
@@ -803,25 +816,21 @@ func TestRemoteExecutionHandleProjectedSourceSecretBinary(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			source := v1.VolumeProjection{
-				Secret: &v1.SecretProjection{
-					LocalObjectReference: v1.LocalObjectReference{Name: testSecretName},
-					Items:                tt.items,
-				},
-			}
-			projectedVolume := &v1.ConfigMap{Data: make(map[string]string)}
-			require.NoError(t, remoteExecutionHandleProjectedSource(ctx, p, pod, source, projectedVolume))
+	for kind, source := range sources {
+		for _, tt := range tests {
+			t.Run(kind+"/"+tt.name, func(t *testing.T) {
+				projectedVolume := &v1.ConfigMap{Data: make(map[string]string)}
+				require.NoError(t, remoteExecutionHandleProjectedSource(ctx, p, pod, source(tt.items), projectedVolume))
 
-			// The volume travels to the plugin as JSON, so check the values survive a round trip.
-			raw, err := json.Marshal(projectedVolume)
-			require.NoError(t, err)
-			var decoded v1.ConfigMap
-			require.NoError(t, json.Unmarshal(raw, &decoded))
-			assert.Equal(t, tt.expectedData, decoded.Data)
-			assert.Equal(t, tt.expectedBin, decoded.BinaryData)
-		})
+				// The volume travels to the plugin as JSON, so check the values survive a round trip.
+				raw, err := json.Marshal(projectedVolume)
+				require.NoError(t, err)
+				var decoded v1.ConfigMap
+				require.NoError(t, json.Unmarshal(raw, &decoded))
+				assert.Equal(t, tt.expectedData, decoded.Data)
+				assert.Equal(t, tt.expectedBin, decoded.BinaryData)
+			})
+		}
 	}
 }
 
