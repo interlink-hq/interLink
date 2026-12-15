@@ -181,26 +181,6 @@
   filter: brightness(1.2) contrast(1.1);
 }
 
-.cncfFooter {
-  font-size: 0.9rem;
-  color: var(--ifm-font-color-base);
-  opacity: 0.8;
-  margin-top: 2rem;
-  max-width: 800px;
-  margin-left: auto;
-  margin-right: auto;
-}
-
-.cncfFooter a {
-  color: var(--ifm-color-primary);
-  text-decoration: none;
-}
-
-.cncfFooter a:hover {
-  text-decoration: underline;
-  color: var(--ifm-color-primary-dark);
-}
-
 /* Responsive Design */
 @media screen and (max-width: 996px) {
   .heroBanner {
