@@ -144,7 +144,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `Originally created by INFN - Copyright © interLink a Series of LF Projects, LLC.`,
+      copyright: `Originally created by INFN - Copyright © interLink a Series of LF Projects, LLC. For website terms of use, trademark policy and other project policies please see <a href="https://lfprojects.org/policies/" target="_blank" rel="noopener noreferrer">lfprojects.org/policies/</a>`,
     },
     prism: {
       theme: prismThemes.github,

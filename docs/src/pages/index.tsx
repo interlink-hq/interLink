@@ -123,13 +123,6 @@ export default function Home(): JSX.Element {
                 alt="Cloud Native Computing Foundation logo"
               />
             </div>
-            <p className={styles.cncfFooter}>
-              The Linux Foundation® (TLF) has registered trademarks and uses trademarks. 
-              For a list of TLF trademarks, see{' '}
-              <a href="https://www.linuxfoundation.org/trademark-usage/" target="_blank" rel="noopener noreferrer">
-                Trademark Usage
-              </a>.
-            </p>
           </div>
         </section>
       </main>
