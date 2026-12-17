@@ -14,6 +14,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -130,6 +131,44 @@ func TestComputeShadowResourceIdentityUsesFinalNamespace(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, "shadow-my-pod-default", identity.Name)
 		assert.Equal(t, testNamespaceDefault, identity.Namespace)
+	})
+}
+
+func TestComputeShadowResourceNamesKeepsShadowSuffix(t *testing.T) {
+	tests := []struct {
+		name      string
+		podName   string
+		namespace string
+	}{
+		{name: "prefix is another namespace", podName: "worker-0", namespace: "team-alpha-production-workloads-eu"},
+		{name: "31-char namespace", podName: strings.Repeat("p", 40), namespace: strings.Repeat("n", 31)},
+		{name: "long namespace", podName: "web", namespace: strings.Repeat("n", 60)},
+		{name: "suffix would be cut in half", podName: "worker-0", namespace: "ml-training-team-research"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			name, namespace := computeShadowResourceNames(tt.podName, tt.namespace)
+
+			assert.True(t, strings.HasSuffix(namespace, shadowNamespaceSuffix), "shadow namespace %q lost its suffix", namespace)
+			assert.NotEqual(t, tt.namespace, namespace)
+			assert.LessOrEqual(t, len(name+"-"+namespace), 63)
+			assert.Empty(t, validation.IsDNS1123Label(namespace))
+			assert.Empty(t, validation.IsDNS1123Label(name))
+		})
+	}
+
+	t.Run("namespaces sharing a prefix get different shadow namespaces", func(t *testing.T) {
+		_, first := computeShadowResourceNames("worker-0", "team-alpha-production-workloads-eu")
+		_, second := computeShadowResourceNames("worker-0", "team-alpha-production-workloads-us")
+
+		assert.NotEqual(t, first, second)
+	})
+
+	t.Run("short names are unchanged", func(t *testing.T) {
+		name, namespace := computeShadowResourceNames("my-pod", testNamespaceDefault)
+
+		assert.Equal(t, "my-pod-default", name)
+		assert.Equal(t, "default-shadow", namespace)
 	})
 }
 

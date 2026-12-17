@@ -300,6 +300,7 @@ metadata:
 **Behavior:**
 - Applies to every shadow, wstunnel or SSH
 - Without it, the shadow's resources are named `<pod>-<namespace>` in a namespace `<namespace>-shadow`; with it, `shadow-<pod>-<namespace>` in the pod's own namespace
+- When `<pod>-<namespace>-<namespace>-shadow` would pass 63 characters, the names are shortened and get a short hash; the shadow namespace keeps its `-shadow` suffix
 - Suits multi-tenant setups such as per-user notebook namespaces, where the shadow's Service belongs next to the pod
 - With the SSH shadow, the credential is copied into that namespace unless `ReplicateCredentials` is false; see [Credential replication](./14-ssh-tunnel-configuration.mdx#credential-replication)
 - Only the value `"true"` enables it

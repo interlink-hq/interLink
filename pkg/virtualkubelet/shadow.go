@@ -292,8 +292,12 @@ func computeShadowResourceNames(podName, podNamespace string) (resourceBaseName,
 
 		truncatedNs := shadowNamespace
 		if len(truncatedNs) > maxNsLen {
-			truncatedNs = truncatedNs[:maxNsLen]
-			truncatedNs = strings.TrimRight(truncatedNs, "-")
+			// Shorten the namespace part and keep the suffix. Cutting the suffix off
+			// would put the shadow, and the credentials it gets, in whatever namespace
+			// has that prefix as its name, such as the pod's own. The hash keeps long
+			// namespaces that share a prefix apart.
+			nsPart := uniqueTruncate(sanitizeDNSName(podNamespace), maxNsLen-len(shadowNamespaceSuffix), podNamespace)
+			truncatedNs = nsPart + shadowNamespaceSuffix
 		}
 
 		resourceBaseName = truncatedName
