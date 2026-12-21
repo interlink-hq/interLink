@@ -39,6 +39,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
@@ -48,6 +49,8 @@ import (
 
 	types "github.com/interlink-hq/interlink/pkg/interlink"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+	gwclient "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
 )
 
 //go:embed templates/wstunnel-template.yaml templates/wstunnel-wireguard-template.yaml templates/shadow-ssh-template.yaml templates/shadow-kept-template.yaml
@@ -55,6 +58,11 @@ var defaultShadowTemplates embed.FS
 
 //go:embed all:templates/mesh.sh
 var meshScriptTemplate embed.FS
+
+// init registers the Gateway API types, so the shadow template decoder can read HTTPRoute objects.
+func init() {
+	utilruntime.Must(gwv1.Install(scheme.Scheme))
+}
 
 const (
 	DefaultCPUCapacity         = "100"
@@ -229,6 +237,7 @@ type Provider struct {
 	notifier             func(*v1.Pod)
 	onNodeChangeCallback func(*v1.Node)
 	clientSet            kubernetes.Interface
+	gwClientSet          gwclient.Interface
 	clientHTTPTransport  *http.Transport
 	podIPs               podIPTracker
 	// shadowNodeNames caches, per pod UID, the last compute node and socket
@@ -1446,6 +1455,34 @@ func (p *Provider) applyOrUpdateIngress(ctx context.Context, o *networkingv1.Ing
 	return nil
 }
 
+// applyOrUpdateHTTPRoute creates or updates a Gateway API HTTPRoute.
+func (p *Provider) applyOrUpdateHTTPRoute(ctx context.Context, o *gwv1.HTTPRoute) error {
+	if p.gwClientSet == nil {
+		return fmt.Errorf("gateway API client is not initialised")
+	}
+	routes := p.gwClientSet.GatewayV1().HTTPRoutes(o.Namespace)
+	_, err := routes.Create(ctx, o, metav1.CreateOptions{})
+	if err == nil {
+		log.G(ctx).Infof("Created httproute %s/%s", o.Namespace, o.Name)
+		return nil
+	}
+	if !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("failed to create httproute: %w", err)
+	}
+	log.G(ctx).Infof("HTTPRoute %s/%s already exists, updating", o.Namespace, o.Name)
+	existing, getErr := routes.Get(ctx, o.Name, metav1.GetOptions{})
+	if getErr != nil {
+		return fmt.Errorf("failed to get existing httproute: %w", getErr)
+	}
+	o.ResourceVersion = existing.ResourceVersion
+	o.UID = existing.UID
+	if _, err = routes.Update(ctx, o, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("failed to update existing httproute: %w", err)
+	}
+	log.G(ctx).Infof("Updated httproute %s/%s", o.Namespace, o.Name)
+	return nil
+}
+
 // applyOrUpdateConfigMap creates or updates a ConfigMap.
 func (p *Provider) applyOrUpdateConfigMap(ctx context.Context, o *v1.ConfigMap) error {
 	_, err := p.clientSet.CoreV1().ConfigMaps(o.Namespace).Create(ctx, o, metav1.CreateOptions{})
@@ -1563,6 +1600,13 @@ func (p *Provider) applyShadowObjects(ctx context.Context, manifestYAML string, 
 				return "", "", err
 			}
 			createdResources = append(createdResources, "ingress:"+o.Name)
+		
+                 case *gwv1.HTTPRoute:
+			if err := p.applyOrUpdateHTTPRoute(ctx, o); err != nil {
+				p.cleanupPartialShadowResources(ctx, createdResources, o.Namespace)
+				return "", "", err
+			}
+			createdResources = append(createdResources, "httproute:"+o.Name)
 
 		case *v1.ConfigMap:
 			if err := p.applyOrUpdateConfigMap(ctx, o); err != nil {
@@ -1656,6 +1700,14 @@ func (p *Provider) cleanupShadowResources(ctx context.Context, identity shadowRe
 		func(name string) (metav1.Object, error) { return ingresses.Get(ctx, name, metav1.GetOptions{}) },
 		func(name string, opts metav1.DeleteOptions) error { return ingresses.Delete(ctx, name, opts) })
 
+	routeKept := false
+	if p.gwClientSet != nil {
+		routes := p.gwClientSet.GatewayV1().HTTPRoutes(namespace)
+		routeKept = p.deleteOwnedShadowResource(ctx, identity, "httproute", shadowName,
+			func(name string) (metav1.Object, error) { return routes.Get(ctx, name, metav1.GetOptions{}) },
+			func(name string, opts metav1.DeleteOptions) error { return routes.Delete(ctx, name, opts) })
+	}
+
 	configMaps := p.clientSet.CoreV1().ConfigMaps(namespace)
 	for _, name := range []string{shadowName + "-wg-config", shadowNodeConfigMapName(shadowName)} {
 		p.deleteOwnedShadowResource(ctx, identity, "configmap", name,
@@ -1666,6 +1718,14 @@ func (p *Provider) cleanupShadowResources(ctx context.Context, identity shadowRe
 	// Delete cert-manager-provisioned TLS secret. cert-manager creates it without the
 	// owner label, so it goes with its Ingress: kept when another pod's Ingress is.
 	if p.config.Network.IngressTLS && !ingressKept {
+		secrets := p.clientSet.CoreV1().Secrets(namespace)
+		p.deleteOwnedShadowResource(ctx, identity, "secret", shadowName+"-tls",
+			func(name string) (metav1.Object, error) { return secrets.Get(ctx, name, metav1.GetOptions{}) },
+			func(name string, opts metav1.DeleteOptions) error { return secrets.Delete(ctx, name, opts) })
+	}
+	// Delete cert-manager-provisioned TLS secret. cert-manager creates it without the
+	// owner label, so it goes with its HTTPRoute: kept when another pod's HTTPRoute is.
+	if p.config.Network.IngressTLS && !routeKept {
 		secrets := p.clientSet.CoreV1().Secrets(namespace)
 		p.deleteOwnedShadowResource(ctx, identity, "secret", shadowName+"-tls",
 			func(name string) (metav1.Object, error) { return secrets.Get(ctx, name, metav1.GetOptions{}) },
@@ -1782,7 +1842,16 @@ func (p *Provider) cleanupPartialShadowResources(ctx context.Context, createdRes
 			} else {
 				log.G(ctx).Infof("Successfully deleted partial ingress %s/%s", namespace, resourceName)
 			}
-
+		case "httproute":
+			if p.gwClientSet == nil {
+				continue
+			}
+			err := p.gwClientSet.GatewayV1().HTTPRoutes(namespace).Delete(ctx, resourceName, metav1.DeleteOptions{})
+			if err != nil && !apierrors.IsNotFound(err) {
+				log.G(ctx).Warningf("Failed to delete partial httproute %s/%s: %v", namespace, resourceName, err)
+			} else {
+				log.G(ctx).Infof("Successfully deleted partial httproute %s/%s", namespace, resourceName)
+			}
 		case "configmap":
 			err := p.clientSet.CoreV1().ConfigMaps(namespace).Delete(ctx, resourceName, metav1.DeleteOptions{})
 			if err != nil {
@@ -2959,7 +3028,7 @@ func (p *Provider) initClientSet(ctx context.Context) error {
 	defer span.End()
 	defer types.SetDurationSpan(start, span)
 
-	if p.clientSet == nil {
+	if p.clientSet == nil || p.gwClientSet == nil {
 		kubeconfig := os.Getenv("KUBECONFIG")
 
 		config, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
@@ -2968,10 +3037,20 @@ func (p *Provider) initClientSet(ctx context.Context) error {
 			return err
 		}
 
-		p.clientSet, err = kubernetes.NewForConfig(config)
-		if err != nil {
-			log.G(ctx).Error(err)
-			return err
+		if p.clientSet == nil {
+			p.clientSet, err = kubernetes.NewForConfig(config)
+			if err != nil {
+				log.G(ctx).Error(err)
+				return err
+			}
+		}
+
+		if p.gwClientSet == nil {
+			p.gwClientSet, err = gwclient.NewForConfig(config)
+			if err != nil {
+				log.G(ctx).Error(err)
+				return err
+			}
 		}
 	}
 
